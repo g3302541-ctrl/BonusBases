@@ -145,6 +145,7 @@ public final class Listeners implements Listener {
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onOpen(org.bukkit.event.inventory.InventoryOpenEvent e) {
         if (!(e.getPlayer() instanceof Player pl)) return;
+        if (pl.hasPermission("bonusbases.admin") && pl.getGameMode() == org.bukkit.GameMode.CREATIVE) return;
         Raids.Raid r = p.raids.byRaider.get(pl.getUniqueId());
         if (r == null) return;
         List<Block> halves = chestBlocks(e.getInventory().getHolder());
@@ -208,6 +209,12 @@ public final class Listeners implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent e) {
+        // замок ставим всегда, даже если игрок админ в креативе
+        if (p.world != null && e.getBlock().getWorld().equals(p.world) && p.isLockChest(e.getItemInHand())
+                && e.getBlockPlaced().getState() instanceof org.bukkit.block.Chest lc) {
+            lc.getPersistentDataContainer().set(p.KEY_LOCKCHEST, PersistentDataType.BYTE, (byte) 1);
+            lc.update(true, false);
+        }
         Player pl = e.getPlayer();
         if (p.world == null || !e.getBlock().getWorld().equals(p.world)) return;
         if (pl.hasPermission("bonusbases.admin") && pl.getGameMode() == org.bukkit.GameMode.CREATIVE) return;
@@ -221,10 +228,7 @@ public final class Listeners implements Listener {
             e.setCancelled(true);
             return;
         }
-        if (p.isLockChest(e.getItemInHand()) && blk.getState() instanceof org.bukkit.block.Chest ch) {
-            ch.getPersistentDataContainer().set(p.KEY_LOCKCHEST, PersistentDataType.BYTE, (byte) 1);
-            ch.update();
-        }
+
     }
 
     @EventHandler(priority = EventPriority.HIGH)
