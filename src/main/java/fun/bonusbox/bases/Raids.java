@@ -38,8 +38,7 @@ public final class Raids {
         /** когда можно вернуться командой /base back */
         public long backAt;
         /** взлом сундука с замком: игрок -> блок и время */
-        public org.bukkit.block.Block hackBlock;
-        public long hackStart, hackLast;
+        public org.bukkit.scheduler.BukkitTask hackTask;
         public java.util.Set<org.bukkit.block.Block> unlocked = new java.util.HashSet<>();
         public int oreTaken;
         public double lootPoints;
@@ -360,6 +359,7 @@ public final class Raids {
         if (byRaider.remove(r.raider) == null) return;
         Base t = r.target;
         t.raider = null;
+        if (r.hackTask != null) r.hackTask.cancel();
         r.bar.removeAll();
         p.island.buildGate(t);
         Player pl = Bukkit.getPlayer(r.raider);

@@ -31,6 +31,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -117,26 +118,77 @@ public final class Listeners implements Listener {
         }
     }
 
-    /** Взлом сундука с замком: клик нужно удерживать N секунд (событие повторяется, пока кнопка зажата). */
-    private void hackChest(Raids.Raid r, Player pl, Block blk, org.bukkit.block.Container cont) {
-        long now = System.currentTimeMillis();
-        long need = p.getConfig().getInt("chest.lock-seconds", 10) * 1000L;
-        if (r.hackBlock == null || !r.hackBlock.equals(blk) || now - r.hackLast > 700) {
-            r.hackBlock = blk;
-            r.hackStart = now;
+    private List<Block> chestBlocks(org.bukkit.inventory.InventoryHolder h) {
+        List<Block> l = new java.util.ArrayList<>();
+        if (h instanceof org.bukkit.block.Chest c) l.add(c.getBlock());
+        else if (h instanceof org.bukkit.block.DoubleChest dc) {
+            if (dc.getLeftSide() instanceof org.bukkit.block.Chest c1) l.add(c1.getBlock());
+            if (dc.getRightSide() instanceof org.bukkit.block.Chest c2) l.add(c2.getBlock());
         }
-        r.hackLast = now;
-        long done = now - r.hackStart;
-        if (done >= need) {
-            r.unlocked.add(blk);
-            r.hackBlock = null;
-            pl.sendActionBar(BonusBases.c("&aЗамок взломан!"));
-            pl.openInventory(cont.getInventory());
-            return;
+        return l;
+    }
+
+    private boolean isLocked(List<Block> halves) {
+        for (Block bl : halves) {
+            if (bl.getState() instanceof org.bukkit.block.Chest ch
+                    && ch.getPersistentDataContainer().has(p.KEY_LOCKCHEST, PersistentDataType.BYTE)) return true;
         }
-        int total = 20, filled = (int) (total * done / need);
-        pl.sendActionBar(BonusBases.c("&6Взлом: &a" + "█".repeat(filled) + "&7" + "█".repeat(total - filled)
-                + " &f" + ((need - done + 999) / 1000) + " с"));
+        return false;
+    }
+
+    private boolean isUnlocked(Raids.Raid r, List<Block> halves) {
+        for (Block bl : halves) if (r.unlocked.contains(bl)) return true;
+        return false;
+    }
+
+    /** Любое открытие запертого сундука рейдером без взлома — отменяем. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onOpen(org.bukkit.event.inventory.InventoryOpenEvent e) {
+        if (!(e.getPlayer() instanceof Player pl)) return;
+        Raids.Raid r = p.raids.byRaider.get(pl.getUniqueId());
+        if (r == null) return;
+        List<Block> halves = chestBlocks(e.getInventory().getHolder());
+        if (halves.isEmpty()) return;
+        if (isLocked(halves) && !isUnlocked(r, halves)) e.setCancelled(true);
+    }
+
+    /** Взлом сундука с замком: один клик запускает взлом, нужно N секунд стоять рядом и смотреть на сундук. */
+    private void hackChest(Raids.Raid r, Player pl, List<Block> halves) {
+        if (r.hackTask != null) return;
+        final long need = p.getConfig().getInt("chest.lock-seconds", 10) * 1000L;
+        final long start = System.currentTimeMillis();
+        final Location startLoc = pl.getLocation().clone();
+        BonusBases.msg(pl, "Взлом замка начат. Стой рядом и смотри на сундук &f" + (need / 1000) + " &fсек.");
+        r.hackTask = new org.bukkit.scheduler.BukkitRunnable() {
+            @Override
+            public void run() {
+                if (!pl.isOnline() || p.raids.byRaider.get(pl.getUniqueId()) != r) {
+                    r.hackTask = null;
+                    cancel();
+                    return;
+                }
+                Block tb = pl.getTargetBlockExact(6);
+                boolean same = tb != null && halves.contains(tb);
+                if (!same || pl.getLocation().distanceSquared(startLoc) > 9) {
+                    r.hackTask = null;
+                    cancel();
+                    pl.sendActionBar(BonusBases.c("&cВзлом прерван"));
+                    return;
+                }
+                long done = System.currentTimeMillis() - start;
+                if (done >= need) {
+                    r.unlocked.addAll(halves);
+                    r.hackTask = null;
+                    cancel();
+                    pl.sendActionBar(BonusBases.c("&aЗамок взломан!"));
+                    if (halves.get(0).getState() instanceof org.bukkit.block.Container cont) pl.openInventory(cont.getInventory());
+                    return;
+                }
+                int total = 20, filled = (int) (total * done / need);
+                pl.sendActionBar(BonusBases.c("&6Взлом: &a" + "█".repeat(filled) + "&7" + "█".repeat(total - filled)
+                        + " &f" + ((need - done + 999) / 1000) + " с"));
+            }
+        }.runTaskTimer(p, 0L, 4L);
     }
 
     private void checkMineEmpty(Player pl, Base b, int m) {
@@ -208,10 +260,11 @@ public final class Listeners implements Listener {
                     return;
                 }
                 if (p.baseAt(cb2.getLocation()) == r.target && cb2.getState() instanceof org.bukkit.block.Container cont) {
-                    boolean locked = cont.getPersistentDataContainer().has(p.KEY_LOCKCHEST, PersistentDataType.BYTE);
-                    if (!locked || r.unlocked.contains(cb2)) return; // обычные сундуки открываются сразу
+                    List<Block> halves = chestBlocks(cont.getInventory().getHolder());
+                    if (halves.isEmpty()) halves = List.of(cb2);
+                    if (!isLocked(halves) || isUnlocked(r, halves)) return; // обычные сундуки открываются сразу
                     e.setCancelled(true);
-                    hackChest(r, pl, cb2, cont);
+                    hackChest(r, pl, halves);
                     return;
                 }
             }

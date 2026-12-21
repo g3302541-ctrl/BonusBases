@@ -344,6 +344,8 @@ public final class Island {
         for (Entity e : p.world.getNearbyEntities(center, 1.5, 1.5, 1.5)) {
             if (e instanceof ItemDisplay && e.getPersistentDataContainer().has(p.KEY_CORE, PersistentDataType.STRING)) e.remove();
         }
+        // на месте ядра — угольный блок (вместо невидимого барьера)
+        p.world.getBlockAt(cx(b), y() + 1, cz(b)).setType(Material.COAL_BLOCK, false);
     }
 
     // ---------- шахты ----------
