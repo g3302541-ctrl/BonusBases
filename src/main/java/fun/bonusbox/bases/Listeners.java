@@ -64,7 +64,7 @@ public final class Listeners implements Listener {
         ItemStack it = e.getPlayer().getInventory().getItemInMainHand();
         if (!p.isRaidKey(it)) return;
         e.setCancelled(true);
-        if (p.raids.start(e.getPlayer())) p.raids.consumeKey(e.getPlayer());
+        p.menus.openRaid(e.getPlayer());
     }
 
     // ---------- блоки ----------
@@ -104,8 +104,8 @@ public final class Listeners implements Listener {
         p.dirty = true;
         int left = p.refillLimit(b) - p.refillsUsed(b, m);
         if (left > 0) {
-            BonusBases.msg(pl, "Шахта " + (m + 1) + " обновится через "
-                    + p.getConfig().getLong("mines.refill-delay-seconds", 30) + " с. Обновлений сегодня осталось: &f" + left);
+            BonusBases.msg(pl, "Шахта " + (m + 1) + " обновится через &f"
+                    + (p.getConfig().getLong("mines.refill-delay-seconds", 300) / 60) + " мин&f. Осталось обновлений: &f" + left);
         } else {
             BonusBases.msg(pl, "Шахта " + (m + 1) + " исчерпана на сегодня. Новые обновления завтра.");
         }
@@ -134,6 +134,12 @@ public final class Listeners implements Listener {
         Raids.Raid r = p.raids.byRaider.get(pl.getUniqueId());
         if (r != null) {
             // рейдер только бьёт ворота / ядро
+            int dt = p.dynamiteType(pl.getInventory().getItemInMainHand());
+            if (dt > 0 && a == Action.RIGHT_CLICK_BLOCK && e.getClickedBlock() != null && e.getHand() == EquipmentSlot.HAND) {
+                Block cb = e.getClickedBlock();
+                if (p.island.isGateBlock(r.target, cb)) p.raids.useDynamite(r, pl, dt, true);
+                else if (p.island.isCoreBlock(r.target, cb)) p.raids.useDynamite(r, pl, dt, false);
+            }
             if (a == Action.LEFT_CLICK_BLOCK && e.getClickedBlock() != null) {
                 Block blk = e.getClickedBlock();
                 if (p.island.isGateBlock(r.target, blk) && !r.gateOpen) p.raids.hitGate(r, pl);
@@ -179,6 +185,12 @@ public final class Listeners implements Listener {
             Base b = baseFromTag(t, p.KEY_CORE);
             if (b != null) {
                 e.setCancelled(true);
+                Raids.Raid rr = p.raids.byRaider.get(pl.getUniqueId());
+                if (rr != null && rr.target == b) {
+                    int dt = p.dynamiteType(pl.getInventory().getItemInMainHand());
+                    if (dt > 0) p.raids.useDynamite(rr, pl, dt, false);
+                    return;
+                }
                 if (b.isMember(pl.getUniqueId())) {
                     p.accrue(b);
                     BonusBases.msg(pl, "Ядро: уровень &f" + b.core + "&f. В ядре накоплено &6" + BonusBases.num(b.vault)
@@ -303,6 +315,8 @@ public final class Listeners implements Listener {
         if (e.getClickedInventory() == null || e.getClickedInventory() != e.getInventory()) return;
         if (h.type.equals("seller")) {
             p.menus.clickSeller(pl, e.getSlot());
+        } else if (h.type.equals("raid")) {
+            p.menus.clickRaid(pl, h, e.getSlot());
         } else if (h.type.equals("master")) {
             Base b = p.bases.get(h.base);
             if (b != null) p.menus.clickMaster(pl, b, e.getSlot());
@@ -341,7 +355,27 @@ public final class Listeners implements Listener {
 
     @EventHandler
     public void onDeath(PlayerDeathEvent e) {
-        Raids.Raid r = p.raids.byRaider.get(e.getEntity().getUniqueId());
-        if (r != null) p.raids.end(r, false);
+        Player pl = e.getEntity();
+        Raids.Raid r = p.raids.byRaider.get(pl.getUniqueId());
+        if (r == null) return;
+        e.setKeepInventory(true);
+        e.getDrops().clear();
+        e.setKeepLevel(true);
+        e.setDroppedExp(0);
+        r.deaths++;
+        int max = p.getConfig().getInt("raid.max-deaths", 3);
+        if (r.deaths >= max) {
+            BonusBases.msg(pl, "&cТы потерял все попытки на этой базе.");
+            p.raids.end(r, false);
+        }
+    }
+
+    @EventHandler
+    public void onRespawn(org.bukkit.event.player.PlayerRespawnEvent e) {
+        Raids.Raid r = p.raids.byRaider.get(e.getPlayer().getUniqueId());
+        if (r == null) return;
+        e.setRespawnLocation(p.island.raidSpawn(r.target));
+        int left = p.getConfig().getInt("raid.max-deaths", 3) - r.deaths;
+        Bukkit.getScheduler().runTaskLater(p, () -> BonusBases.msg(e.getPlayer(), "Ты вернулся на базу. Осталось попыток: &f" + left), 5L);
     }
 }

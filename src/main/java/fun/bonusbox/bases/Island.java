@@ -198,7 +198,7 @@ public final class Island {
         int cx = cx(b), cz = cz(b), y = y(), r = radius(b) + 4;
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
-                for (int dy = 1; dy <= 11; dy++) {
+                for (int dy = -46; dy <= 11; dy++) {
                     Block blk = p.world.getBlockAt(cx + dx, y + dy, cz + dz);
                     if (blk.getType() != Material.BARRIER) continue;
                     if (dx == 0 && dz == 0 && dy == 1) continue;
@@ -214,12 +214,12 @@ public final class Island {
         int cx = cx(b), cz = cz(b), y = y(), r0 = radius(b);
         World w = p.world;
         int r = r0 + 3;
-        double in = r0 + 0.5, out = r0 + 2.0;
+        double in = r0 + 0.5, out = r0 + 2.5;
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 double d2 = dx * dx + dz * dz;
                 if (d2 >= in * in && d2 < out * out) {
-                    for (int dy = 1; dy <= 10; dy++) w.getBlockAt(cx + dx, y + dy, cz + dz).setType(Material.BARRIER, false);
+                    for (int dy = -45; dy <= 10; dy++) w.getBlockAt(cx + dx, y + dy, cz + dz).setType(Material.BARRIER, false);
                 }
                 if (d2 < out * out) {
                     w.getBlockAt(cx + dx, y + 11, cz + dz).setType(Material.BARRIER, false);

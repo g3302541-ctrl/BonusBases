@@ -57,7 +57,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
     public Menus menus;
     public Holos holos;
 
-    public NamespacedKey KEY_CORE, KEY_MASTER, KEY_SELLER, KEY_RAIDKEY, KEY_HOLO, KEY_BASECOIN;
+    public NamespacedKey KEY_CORE, KEY_MASTER, KEY_SELLER, KEY_RAIDKEY, KEY_HOLO, KEY_BASECOIN, KEY_DYNAMITE;
 
     private File dataFile;
     private final Map<UUID, Object[]> invites = new HashMap<>(); // target -> {ownerUUID, "guest"/"party", expireMs}
@@ -111,6 +111,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         KEY_RAIDKEY = new NamespacedKey(this, "raidkey");
         KEY_HOLO = new NamespacedKey(this, "holo");
         KEY_BASECOIN = new NamespacedKey(this, "basecoin");
+        KEY_DYNAMITE = new NamespacedKey(this, "dynamite");
         spacing = getConfig().getInt("spacing", 256);
         baseY = getConfig().getInt("base-y", 100);
 
@@ -303,11 +304,19 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         }
         double perDay = listVal("core.daily-coins", b.core);
         double rate = perDay * (now < b.boost ? 2.0 : 1.0);
-        double cap = perDay * getConfig().getDouble("core.vault-days", 2);
+        double cap = perDay * getConfig().getDouble("core.vault-days", 1);
         double add = rate * ((now - b.vaultAt) / 86400000.0);
         b.vault = Math.min(cap, b.vault + add);
         b.vaultAt = now;
         dirty = true;
+    }
+
+    /** Множитель выплаты: чем меньше накоплено (от потолка), тем меньше платят. 1.0 = хранилище полное. */
+    public double collectMult(Base b) {
+        double min = getConfig().getDouble("core.collect-min-mult", 0.6);
+        double cap = listVal("core.daily-coins", b.core) * getConfig().getDouble("core.vault-days", 1);
+        double fill = cap <= 0 ? 1.0 : Math.max(0.0, Math.min(1.0, b.vault / cap));
+        return min + (1.0 - min) * fill;
     }
 
     public int refillLimit(Base b) {
@@ -330,7 +339,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         lore.add(noItalic("&7Сломай ворота, затем ядро."));
         lore.add(noItalic("&aПКМ, чтобы начать рейд"));
         meta.lore(lore);
-        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("raid.key-model", ""));
+        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("raid.key-model", "ghostcandy:raid_key"));
         if (model != null) meta.setItemModel(model);
         meta.getPersistentDataContainer().set(KEY_RAIDKEY, PersistentDataType.BYTE, (byte) 1);
         it.setItemMeta(meta);
@@ -357,6 +366,56 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         return it;
     }
 
+    /** Динамит типа 1..4. */
+    public ItemStack dynamite(int type, int amount) {
+        List<String> names = getConfig().getStringList("dynamite.names");
+        List<String> models = getConfig().getStringList("dynamite.models");
+        List<Double> dmg = getConfig().getDoubleList("dynamite.damage");
+        int i = Math.max(0, Math.min(type, 4) - 1);
+        ItemStack it = new ItemStack(Material.PAPER, Math.max(1, amount));
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(noItalic(i < names.size() ? names.get(i) : "&cДинамит"));
+        List<Component> lore = new ArrayList<>();
+        lore.add(noItalic("&7Урон по воротам или ядру: &c" + (i < dmg.size() ? (long) (double) dmg.get(i) : 0)));
+        lore.add(noItalic("&7Применяется только при рейде:"));
+        lore.add(noItalic("&aПКМ по воротам или ядру"));
+        meta.lore(lore);
+        NamespacedKey model = i < models.size() ? NamespacedKey.fromString(models.get(i)) : null;
+        if (model != null) meta.setItemModel(model);
+        meta.getPersistentDataContainer().set(KEY_DYNAMITE, PersistentDataType.INTEGER, type);
+        it.setItemMeta(meta);
+        return it;
+    }
+
+    /** Тип динамита (1..4) или 0, если предмет не динамит. */
+    public int dynamiteType(ItemStack it) {
+        if (it == null || it.getType() == Material.AIR || !it.hasItemMeta()) return 0;
+        Integer t = it.getItemMeta().getPersistentDataContainer().get(KEY_DYNAMITE, PersistentDataType.INTEGER);
+        return t == null ? 0 : t;
+    }
+
+    public double dynamiteDamage(int type) {
+        List<Double> dmg = getConfig().getDoubleList("dynamite.damage");
+        int i = type - 1;
+        return i >= 0 && i < dmg.size() ? dmg.get(i) : 0;
+    }
+
+    /** Забрать один рейд-ключ из инвентаря. */
+    public boolean takeRaidKey(Player pl) {
+        ItemStack[] cont = pl.getInventory().getContents();
+        for (int i = 0; i < cont.length; i++) {
+            ItemStack it = cont[i];
+            if (!isRaidKey(it)) continue;
+            if (it.getAmount() <= 1) pl.getInventory().setItem(i, null);
+            else {
+                it.setAmount(it.getAmount() - 1);
+                pl.getInventory().setItem(i, it);
+            }
+            return true;
+        }
+        return false;
+    }
+
     public ItemStack baseCoin(int amount) {
         ItemStack it = new ItemStack(Material.PAPER, Math.max(1, amount));
         ItemMeta meta = it.getItemMeta();
@@ -365,7 +424,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         lore.add(noItalic("&7Обменяй у Продавца баз"));
         lore.add(noItalic("&7на свой летающий остров."));
         meta.lore(lore);
-        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("buy.coin-model", ""));
+        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("buy.coin-model", "ghostcandy:base_coin"));
         if (model != null) meta.setItemModel(model);
         meta.getPersistentDataContainer().set(KEY_BASECOIN, PersistentDataType.BYTE, (byte) 1);
         it.setItemMeta(meta);
@@ -442,7 +501,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         if (world == null) return;
         long now = System.currentTimeMillis();
         String today = today();
-        long delay = getConfig().getLong("mines.refill-delay-seconds", 30) * 1000L;
+        long delay = getConfig().getLong("mines.refill-delay-seconds", 300) * 1000L;
         List<Integer> unlock = getConfig().getIntegerList("mines.unlock-core-level");
         for (Base b : new ArrayList<>(bases.values())) {
             for (int m = 0; m < 3; m++) {
@@ -637,7 +696,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         switch (sub) {
             case "give" -> {
                 if (a.length < 3) {
-                    msg(s, "/base give <ник> raidkey|basecoin [кол-во]");
+                    msg(s, "/base give <ник> raidkey|basecoin [кол-во] или dynamite <1-4> [кол-во]");
                     return true;
                 }
                 Player t = Bukkit.getPlayerExact(a[1]);
@@ -646,14 +705,19 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                     return true;
                 }
                 int n = a.length > 3 ? parseInt(a[3], 1) : 1;
-                if (a[2].equalsIgnoreCase("raidkey")) {
+                if (a[2].equalsIgnoreCase("dynamite")) {
+                    int type = a.length > 3 ? parseInt(a[3], 1) : 1;
+                    int cnt = a.length > 4 ? parseInt(a[4], 1) : 1;
+                    give(t, dynamite(type, cnt));
+                    msg(s, "Выдан динамит типа " + type + " x" + cnt);
+                } else if (a[2].equalsIgnoreCase("raidkey")) {
                     give(t, raidKey(n));
                     msg(s, "Выдано рейд-ключей: " + n);
                 } else if (a[2].equalsIgnoreCase("basecoin")) {
                     give(t, baseCoin(n));
                     msg(s, "Выдано монет базы: " + n);
                 } else {
-                    msg(s, "/base give <ник> raidkey|basecoin [кол-во]");
+                    msg(s, "/base give <ник> raidkey|basecoin [кол-во] или dynamite <1-4> [кол-во]");
                 }
                 return true;
             }

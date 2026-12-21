@@ -1,13 +1,14 @@
 package fun.bonusbox.bases;
 
 import net.kyori.adventure.text.Component;
-import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.Bukkit;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,7 @@ public final class Menus {
         public final String type;
         public final UUID base;
         public Inventory inv;
+        public List<UUID> list = new ArrayList<>();
 
         public MenuHolder(String type, UUID base) {
             this.type = type;
@@ -39,6 +41,16 @@ public final class Menus {
 
     private ItemStack icon(Material m, String name, List<String> lore) {
         ItemStack it = new ItemStack(m);
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(BonusBases.noItalic(name));
+        List<Component> l = new ArrayList<>();
+        for (String s : lore) l.add(BonusBases.noItalic(s));
+        meta.lore(l);
+        it.setItemMeta(meta);
+        return it;
+    }
+
+    private ItemStack decorate(ItemStack it, String name, List<String> lore) {
         ItemMeta meta = it.getItemMeta();
         meta.displayName(BonusBases.noItalic(name));
         List<Component> l = new ArrayList<>();
@@ -80,7 +92,7 @@ public final class Menus {
         core.add("&7Уровень: &f" + b.core);
         core.add("&7Поинтов в сутки: &6" + BonusBases.num(p.listVal("core.daily-coins", b.core)));
         core.addAll(costLines("core.upgrade-cost", b.core));
-        inv.setItem(10, icon(Material.BEACON, "&dЯдро", core));
+        inv.setItem(10, decorate(p.coreItem(b), "&dЯдро", core));
 
         // ворота
         List<String> gate = new ArrayList<>();
@@ -125,16 +137,33 @@ public final class Menus {
 
         // сбор монет ядра
         List<String> v = new ArrayList<>();
+        p.accrue(b);
+        double mult = p.collectMult(b);
         v.add("&7Накоплено поинтов: &6" + BonusBases.num(b.vault));
+        v.add("&7Множитель выплаты: &e×" + String.format(java.util.Locale.US, "%.2f", mult));
+        v.add("&7Вы получите: &6" + BonusBases.num(Math.floor(b.vault * mult)));
+        v.add("&8Чем дольше копится, тем выгоднее забирать");
+        v.add("&8(но полное хранилище можно отрейдить)");
         v.add("&aНажмите, чтобы забрать");
         inv.setItem(29, icon(Material.GOLD_INGOT, "&6Монеты ядра", v));
 
         // рейд-ключ
         List<String> k = new ArrayList<>();
         k.add("&7Найдёт случайную базу для рейда");
-        k.add("&7Цена: &6" + BonusBases.num(p.getConfig().getDouble("raid.key-cost", 5000)) + " поинтов");
+        k.add("&7Цена: &6" + BonusBases.num(p.getConfig().getDouble("raid.key-cost", 10000)) + " поинтов");
         k.add("&aНажмите, чтобы купить");
-        inv.setItem(31, icon(Material.TRIPWIRE_HOOK, "&cРейд-ключ", k));
+        inv.setItem(31, decorate(p.raidKey(1), "&cРейд-ключ", k));
+
+        // динамит для рейдов
+        List<Double> dcost = p.getConfig().getDoubleList("dynamite.cost");
+        for (int t = 1; t <= 3; t++) {
+            List<String> dl = new ArrayList<>();
+            dl.add("&7Урон по воротам/ядру: &c" + (long) p.dynamiteDamage(t));
+            dl.add("&7Цена: &6" + (t - 1 < dcost.size() ? (long) (double) dcost.get(t - 1) : 0) + " поинтов");
+            dl.add("&7Работает только во время рейда.");
+            dl.add("&aНажмите, чтобы купить");
+            inv.setItem(36 + t, decorate(p.dynamite(t, 1), p.getConfig().getStringList("dynamite.names").get(t - 1), dl));
+        }
 
         pl.openInventory(inv);
     }
@@ -154,24 +183,35 @@ public final class Menus {
             case 21 -> upgradeMine(pl, b, 2);
             case 29 -> {
                 p.accrue(b);
-                double take = Math.floor(b.vault);
+                double mult = p.collectMult(b);
+                double take = Math.floor(b.vault * mult);
                 if (take < 1) {
                     BonusBases.msg(pl, "В ядре пока пусто.");
                 } else {
                     if (Eco.give(pl.getUniqueId(), (int) take)) {
-                        b.vault -= take;
+                        b.vault = 0;
                         p.dirty = true;
-                        BonusBases.msg(pl, "Получено поинтов: &6" + BonusBases.num(take));
+                        BonusBases.msg(pl, "Получено поинтов: &6" + BonusBases.num(take)
+                                + " &7(множитель ×" + String.format(java.util.Locale.US, "%.2f", mult) + ")");
                     } else {
                         BonusBases.msg(pl, "&cНе удалось выдать поинты (PlayerPoints).");
                     }
                 }
             }
             case 31 -> {
-                double c = p.getConfig().getDouble("raid.key-cost", 5000);
+                double c = p.getConfig().getDouble("raid.key-cost", 10000);
                 if (p.payPoints(pl, (int) c)) {
                     p.give(pl, p.raidKey(1));
                     BonusBases.msg(pl, "Куплен рейд-ключ.");
+                }
+            }
+            case 37, 38, 39 -> {
+                int t = slot - 36;
+                List<Double> dcost = p.getConfig().getDoubleList("dynamite.cost");
+                int c = t - 1 < dcost.size() ? (int) (double) dcost.get(t - 1) : 0;
+                if (p.payPoints(pl, c)) {
+                    p.give(pl, p.dynamite(t, 1));
+                    BonusBases.msg(pl, "Куплен динамит.");
                 }
             }
             default -> {
@@ -287,5 +327,78 @@ public final class Menus {
         Base b = p.createBase(pl);
         p.teleportHome(pl, b);
         BonusBases.msg(pl, "&aБаза куплена! Открой меню улучшений: &f/base menu &aили жителя на острове.");
+    }
+
+    // ---------- выбор базы для рейда ----------
+    public boolean hasRaidKey(Player pl) {
+        for (ItemStack it : pl.getInventory().getContents()) {
+            if (p.isRaidKey(it)) return true;
+        }
+        return false;
+    }
+
+    public void openRaid(Player pl) {
+        Base me = p.bases.get(pl.getUniqueId());
+        if (me == null) {
+            BonusBases.msg(pl, "Для рейда нужна своя база.");
+            return;
+        }
+        if (p.raids.byRaider.containsKey(pl.getUniqueId())) {
+            BonusBases.msg(pl, "Ты уже в рейде.");
+            return;
+        }
+        long cd = p.raids.cooldownLeft(pl);
+        if (cd > 0) {
+            BonusBases.msg(pl, "Следующий рейд через &f" + (cd / 60) + " мин " + (cd % 60) + " с");
+            return;
+        }
+        List<Base> cand = p.raids.candidates(pl, 5);
+        if (cand.isEmpty()) {
+            BonusBases.msg(pl, "Пока нет подходящих баз для рейда. Загляни позже. Ключ не потрачен.");
+            return;
+        }
+        MenuHolder h = new MenuHolder("raid", null);
+        Inventory inv = Bukkit.createInventory(h, 27, BonusBases.c("&cРейд: выбери базу"));
+        h.inv = inv;
+        int[] slots = {11, 12, 13, 14, 15};
+        for (int i = 0; i < cand.size(); i++) {
+            Base t = cand.get(i);
+            h.list.add(t.owner);
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            SkullMeta sm = (SkullMeta) head.getItemMeta();
+            sm.setOwningPlayer(Bukkit.getOfflinePlayer(t.owner));
+            head.setItemMeta(sm);
+            List<String> l = new ArrayList<>();
+            l.add("&7Ядро: &fур. " + t.core + " &7| Ворота: &fур. " + t.gate + " &7| Защита: &fур. " + t.prot);
+            l.add("&7Прочность ворот: &c" + (long) p.listVal("gate.hp", t.gate)
+                    + " &7| ядра: &c" + (long) p.listVal("protection.core-hp", t.prot));
+            l.add("&7Награда поинтами: ~&6" + (long) p.raids.expectedLoot(t));
+            l.add("&7+ часть руды из его шахт");
+            l.add(Bukkit.getPlayer(t.owner) != null ? "&aВладелец в сети" : "&8Владелец не в сети");
+            l.add("&cНажмите, чтобы напасть");
+            inv.setItem(slots[i], decorate(head, "&f" + t.ownerName, l));
+        }
+        List<String> rl = new ArrayList<>();
+        rl.add("&7Бесплатно. Подберёт другие базы.");
+        inv.setItem(22, icon(Material.COMPASS, "&eОбновить список", rl));
+        pl.openInventory(inv);
+    }
+
+    public void clickRaid(Player pl, MenuHolder h, int slot) {
+        if (slot == 22) {
+            openRaid(pl);
+            return;
+        }
+        int idx = slot - 11;
+        if (idx < 0 || idx >= h.list.size()) return;
+        Base t = p.bases.get(h.list.get(idx));
+        if (t == null) return;
+        if (!hasRaidKey(pl)) {
+            BonusBases.msg(pl, "Нужен рейд-ключ.");
+            pl.closeInventory();
+            return;
+        }
+        pl.closeInventory();
+        if (p.raids.start(pl, t)) p.takeRaidKey(pl);
     }
 }

@@ -90,24 +90,27 @@ public final class Holos {
 
         // шахты
         long now = System.currentTimeMillis();
-        long delay = p.getConfig().getLong("mines.refill-delay-seconds", 30) * 1000L;
+        long delay = p.getConfig().getLong("mines.refill-delay-seconds", 300) * 1000L;
         for (int m = 0; m < 3; m++) {
             Location loc = is.mineCenter(b, m);
             if (b.core < is.unlockLevel(m)) {
                 set(b, "mine" + m, loc, "&cШахта " + (m + 1) + " закрыта\n&7Ядро ур. &f" + is.unlockLevel(m));
                 continue;
             }
-            int left = p.refillLimit(b) - p.refillsUsed(b, m);
+            int left = Math.max(0, p.refillLimit(b) - p.refillsUsed(b, m));
             String head = "&eШахта " + (m + 1) + " &7ур. &f" + b.mine[m];
             if (!b.empty[m]) {
                 int total = Math.min(is.mineCount(b.mine[m]), 99);
                 int rem = is.chunkLoaded(b) ? is.mineRemaining(b, m) : total;
-                set(b, "mine" + m, loc, head + "\n&aБлоков: &f" + rem + "&7/&f" + total + "\n&7Обновлений: &f" + Math.max(0, left));
+                set(b, "mine" + m, loc, head + "\n&aБлоков: &f" + rem + "&7/&f" + total
+                        + "\n&7Осталось обновлений: &f" + left);
             } else if (left <= 0) {
-                set(b, "mine" + m, loc, head + "\n&cЛимит на сегодня исчерпан\n&7Обновится завтра");
+                set(b, "mine" + m, loc, head + "\n&cЛимит на сегодня исчерпан\n&7Обновление завтра");
             } else {
                 long sec = Math.max(0, (b.emptyAt[m] + delay - now + 999) / 1000);
-                set(b, "mine" + m, loc, head + "\n&6Обновление через &f" + sec + " с\n&7Обновлений: &f" + left);
+                String t = String.format("%02d:%02d", sec / 60, sec % 60);
+                set(b, "mine" + m, loc, head + "\n&6Обновится через: &f" + t
+                        + "\n&7Осталось обновлений: &f" + left);
             }
         }
     }
