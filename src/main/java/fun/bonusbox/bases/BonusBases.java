@@ -320,7 +320,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
     }
 
     public int refillLimit(Base b) {
-        int lim = getConfig().getInt("mines.refills-per-day", 5);
+        int lim = getConfig().getInt("mines.refills-per-day", 3);
         if (today().equals(b.extraDay)) lim += b.extra;
         return lim;
     }

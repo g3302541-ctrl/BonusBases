@@ -61,7 +61,7 @@ public final class Raids {
         if (me == null) return cand;
         long now = System.currentTimeMillis();
         int range = p.getConfig().getInt("raid.level-range", 2);
-        double minVault = p.getConfig().getDouble("raid.min-vault", 2000);
+        double minVault = p.getConfig().getDouble("raid.min-vault", 0);
         boolean needOnline = p.getConfig().getBoolean("raid.require-owner-online", false);
         for (Base t : p.bases.values()) {
             if (t == me || t.isMember(pl.getUniqueId())) continue;

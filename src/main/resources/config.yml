@@ -44,7 +44,7 @@ mines:
   ores: [DIAMOND_BLOCK, EMERALD_BLOCK, NETHERITE_BLOCK, OBSIDIAN]   # руда по уровню шахты 1..4
   counts: [4, 8, 16, 32]            # блоков за одно обновление
   upgrade-cost: [30000, 80000, 180000]
-  refills-per-day: 5                # обновлений в сутки на КАЖДУЮ шахту
+  refills-per-day: 3                # обновлений в сутки на КАЖДУЮ шахту
   refill-delay-seconds: 300         # через сколько после опустошения обновляется (5 минут)
 
 party:
@@ -57,7 +57,7 @@ raid:
   cooldown-minutes: 20              # пауза между рейдами одного игрока
   level-range: 2                    # рейдить можно базы с уровнем ядра +-N
   require-owner-online: false
-  min-vault: 2000                   # у цели в ядре должно быть минимум поинтов
+  min-vault: 0                   # у цели в ядре должно быть минимум поинтов
   loot-percent: 0.4                 # часть накопленных поинтов ядра
   loot-max: 100000
   loot-mine-percent: 0.3            # часть руды, оставшейся в его шахтах

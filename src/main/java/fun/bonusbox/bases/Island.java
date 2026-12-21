@@ -86,7 +86,7 @@ public final class Island {
                 for (int dz = -ri; dz <= ri; dz++) {
                     if (dx * dx + dz * dz > r * r) continue;
                     Block blk = w.getBlockAt(cx + dx, y - dy, cz + dz);
-                    if (fresh || blk.getType() == Material.AIR) blk.setType(m, false);
+                    if (fresh || blk.getType() == Material.AIR || blk.getType() == Material.BARRIER) blk.setType(m, false);
                 }
             }
         }
@@ -215,15 +215,25 @@ public final class Island {
         World w = p.world;
         int r = r0 + 3;
         double in = r0 + 0.5, out = r0 + 2.5;
+        int depth = (int) (r0 * 0.7);
+        for (int dy = -45; dy <= 10; dy++) {
+            // радиус острова на этом уровне: барьер плотно прилегает к нему, без щели
+            double isl;
+            if (dy > 0) isl = r0;
+            else if (-dy <= depth) isl = r0 * (1.0 - (double) (-dy) / (depth + 1));
+            else isl = -1;
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    double d2 = dx * dx + dz * dz;
+                    if (d2 >= out * out) continue;
+                    boolean put = isl >= 0 ? d2 > isl * isl : d2 >= in * in;
+                    if (put) w.getBlockAt(cx + dx, y + dy, cz + dz).setType(Material.BARRIER, false);
+                }
+            }
+        }
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
-                double d2 = dx * dx + dz * dz;
-                if (d2 >= in * in && d2 < out * out) {
-                    for (int dy = -45; dy <= 10; dy++) w.getBlockAt(cx + dx, y + dy, cz + dz).setType(Material.BARRIER, false);
-                }
-                if (d2 < out * out) {
-                    w.getBlockAt(cx + dx, y + 11, cz + dz).setType(Material.BARRIER, false);
-                }
+                if (dx * dx + dz * dz < out * out) w.getBlockAt(cx + dx, y + 11, cz + dz).setType(Material.BARRIER, false);
             }
         }
         // линия вдоль стены: над стеной и за её краями
