@@ -204,11 +204,11 @@ public final class Raids {
             double max = p.getConfig().getDouble("raid.loot-max", 50000);
             double loot = Math.min(max, Math.floor(r.target.vault * pct));
             r.target.vault -= loot;
-            if (me != null) me.coins += loot;
+            if (pl != null && loot > 0) Eco.give(pl.getUniqueId(), (int) loot);
             long hours = p.getConfig().getLong("raid.shield-hours", 6);
             r.target.shield = System.currentTimeMillis() + hours * 3600000L;
             String log = "&cТвою базу разграбил(а) &f" + raiderName + "&c: потеряно &f"
-                    + BonusBases.num(loot) + " &cмонет. Щит на " + hours + " ч.";
+                    + BonusBases.num(loot) + " &cпоинтов. Щит на " + hours + " ч.";
             boolean told = false;
             for (UUID u : membersOf(r.target)) {
                 Player mp = Bukkit.getPlayer(u);
@@ -219,7 +219,7 @@ public final class Raids {
             }
             r.target.raidLog = told ? "" : log;
             if (pl != null) {
-                BonusBases.msg(pl, "&aРейд успешен! Добыто монет базы: &6" + BonusBases.num(loot));
+                BonusBases.msg(pl, "&aРейд успешен! Получено поинтов: &6" + BonusBases.num(loot));
                 pl.playSound(pl.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
             }
         } else if (pl != null) {

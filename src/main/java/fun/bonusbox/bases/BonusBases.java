@@ -55,8 +55,9 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
     public Island island;
     public Raids raids;
     public Menus menus;
+    public Holos holos;
 
-    public NamespacedKey KEY_CORE, KEY_MASTER, KEY_SELLER, KEY_RAIDKEY;
+    public NamespacedKey KEY_CORE, KEY_MASTER, KEY_SELLER, KEY_RAIDKEY, KEY_HOLO, KEY_BASECOIN;
 
     private File dataFile;
     private final Map<UUID, Object[]> invites = new HashMap<>(); // target -> {ownerUUID, "guest"/"party", expireMs}
@@ -108,12 +109,15 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         KEY_MASTER = new NamespacedKey(this, "master");
         KEY_SELLER = new NamespacedKey(this, "seller");
         KEY_RAIDKEY = new NamespacedKey(this, "raidkey");
+        KEY_HOLO = new NamespacedKey(this, "holo");
+        KEY_BASECOIN = new NamespacedKey(this, "basecoin");
         spacing = getConfig().getInt("spacing", 256);
         baseY = getConfig().getInt("base-y", 100);
 
         island = new Island(this);
         raids = new Raids(this);
         menus = new Menus(this);
+        holos = new Holos(this);
 
         load();
         createWorld();
@@ -126,7 +130,8 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             if (dirty) saveNow();
         }, 600L, 600L);
-        Bukkit.getScheduler().runTaskTimer(this, this::mineTick, 200L, 200L);
+        Bukkit.getScheduler().runTaskTimer(this, this::mineTick, 20L, 20L);
+        Bukkit.getScheduler().runTaskTimer(this, () -> holos.tick(), 20L, 20L);
         Bukkit.getScheduler().runTaskTimer(this, () -> raids.tick(), 20L, 20L);
     }
 
@@ -352,35 +357,61 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         return it;
     }
 
-    public int countGhostCoins(Player pl) {
-        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("buy.item-model", "boxpvp:ghost_coin"));
+    public ItemStack baseCoin(int amount) {
+        ItemStack it = new ItemStack(Material.PAPER, Math.max(1, amount));
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(noItalic("&#FFC83A◆ Монета базы"));
+        List<Component> lore = new ArrayList<>();
+        lore.add(noItalic("&7Обменяй у Продавца баз"));
+        lore.add(noItalic("&7на свой летающий остров."));
+        meta.lore(lore);
+        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("buy.coin-model", ""));
+        if (model != null) meta.setItemModel(model);
+        meta.getPersistentDataContainer().set(KEY_BASECOIN, PersistentDataType.BYTE, (byte) 1);
+        it.setItemMeta(meta);
+        return it;
+    }
+
+    private boolean isBaseCoin(ItemStack it) {
+        if (it == null || it.getType() == Material.AIR || !it.hasItemMeta()) return false;
+        return it.getItemMeta().getPersistentDataContainer().has(KEY_BASECOIN, PersistentDataType.BYTE);
+    }
+
+    public int countBaseCoins(Player pl) {
         int n = 0;
         for (ItemStack it : pl.getInventory().getContents()) {
-            if (isGhostCoin(it, model)) n += it.getAmount();
+            if (isBaseCoin(it)) n += it.getAmount();
         }
         return n;
     }
 
-    private boolean isGhostCoin(ItemStack it, NamespacedKey model) {
-        if (it == null || it.getType() != Material.PAPER || !it.hasItemMeta() || model == null) return false;
-        ItemMeta m = it.getItemMeta();
-        return m.hasItemModel() && model.equals(m.getItemModel());
-    }
-
-    public boolean takeGhostCoins(Player pl, int amount) {
-        if (countGhostCoins(pl) < amount) return false;
-        NamespacedKey model = NamespacedKey.fromString(getConfig().getString("buy.item-model", "boxpvp:ghost_coin"));
+    public boolean takeBaseCoins(Player pl, int amount) {
+        if (countBaseCoins(pl) < amount) return false;
         int left = amount;
         ItemStack[] cont = pl.getInventory().getContents();
         for (int i = 0; i < cont.length && left > 0; i++) {
             ItemStack it = cont[i];
-            if (!isGhostCoin(it, model)) continue;
+            if (!isBaseCoin(it)) continue;
             int take = Math.min(left, it.getAmount());
             it.setAmount(it.getAmount() - take);
             pl.getInventory().setItem(i, it.getAmount() <= 0 ? null : it);
             left -= take;
         }
         return true;
+    }
+
+    /** Списать поинты (PlayerPoints). */
+    public boolean payPoints(Player pl, int cost) {
+        int bal = Eco.look(pl.getUniqueId());
+        if (bal < 0) {
+            msg(pl, "&cPlayerPoints недоступен, сообщи администратору.");
+            return false;
+        }
+        if (bal < cost) {
+            msg(pl, "Не хватает поинтов: нужно &6" + cost + "&f, у тебя &6" + bal);
+            return false;
+        }
+        return Eco.take(pl.getUniqueId(), cost);
     }
 
     public void give(Player pl, ItemStack it) {
@@ -447,7 +478,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         boolean admin = s.hasPermission("bonusbases.admin");
         if (a.length > 0 && admin && handleAdmin(s, a)) return true;
         if (!(s instanceof Player pl)) {
-            msg(s, "Только для игроков (админ-команды: /base give|shield|boost|refills|coins|reload|wipe)");
+            msg(s, "Только для игроков (админ-команды: /base give|shield|boost|refills|reload|wipe)");
             return true;
         }
         Base own = bases.get(pl.getUniqueId());
@@ -606,7 +637,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         switch (sub) {
             case "give" -> {
                 if (a.length < 3) {
-                    msg(s, "/base give <ник> raidkey [кол-во]");
+                    msg(s, "/base give <ник> raidkey|basecoin [кол-во]");
                     return true;
                 }
                 Player t = Bukkit.getPlayerExact(a[1]);
@@ -614,14 +645,19 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                     msg(s, "Игрок не в сети.");
                     return true;
                 }
+                int n = a.length > 3 ? parseInt(a[3], 1) : 1;
                 if (a[2].equalsIgnoreCase("raidkey")) {
-                    int n = a.length > 3 ? parseInt(a[3], 1) : 1;
                     give(t, raidKey(n));
-                    msg(s, "Выдано ключей: " + n);
+                    msg(s, "Выдано рейд-ключей: " + n);
+                } else if (a[2].equalsIgnoreCase("basecoin")) {
+                    give(t, baseCoin(n));
+                    msg(s, "Выдано монет базы: " + n);
+                } else {
+                    msg(s, "/base give <ник> raidkey|basecoin [кол-во]");
                 }
                 return true;
             }
-            case "shield", "boost", "refills", "coins" -> {
+            case "shield", "boost", "refills" -> {
                 if (a.length < 3) {
                     msg(s, "/base " + sub + " <ник> <число>");
                     return true;
@@ -643,7 +679,8 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                         }
                         b.extra += (int) v;
                     }
-                    default -> b.coins += v;
+                    default -> {
+                    }
                 }
                 dirty = true;
                 msg(s, "Готово: " + sub + " " + v + " для " + b.ownerName);
@@ -658,7 +695,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                 }
                 accrue(b);
                 msg(s, b.ownerName + ": ядро " + b.core + ", ворота " + b.gate + ", защита " + b.prot + ", размер " + b.size
-                        + ", монеты " + num(b.coins) + ", в ядре " + num(b.vault) + ", слот " + b.slot);
+                        + ", в ядре " + num(b.vault) + ", слот " + b.slot);
                 return true;
             }
             case "setseller" -> {
@@ -729,7 +766,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         if (a.length == 1) {
             List<String> l = new ArrayList<>(List.of("menu", "invite", "party", "accept", "visit", "kick", "leave", "raid"));
             if (s.hasPermission("bonusbases.admin"))
-                l.addAll(List.of("give", "shield", "boost", "refills", "coins", "info", "setseller", "reload", "wipe"));
+                l.addAll(List.of("give", "shield", "boost", "refills", "info", "setseller", "reload", "wipe"));
             return l;
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("party")) return List.of("add", "remove", "list");

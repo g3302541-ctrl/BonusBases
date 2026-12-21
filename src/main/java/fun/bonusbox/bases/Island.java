@@ -62,8 +62,14 @@ public final class Island {
     public void build(Base b) {
         buildPlatform(b, true);
         buildGate(b);
+        buildBarrier(b);
         placeCore(b);
-        for (int m = 0; m < 3; m++) fillMine(b, m);
+        for (int m = 0; m < 3; m++) {
+            if (b.core >= unlockLevel(m)) {
+                drawMineFrame(b, m);
+                fillMine(b, m);
+            }
+        }
         spawnMaster(b);
     }
 
@@ -186,19 +192,51 @@ public final class Island {
         });
     }
 
-    // ---------- шахты ----------
-    /** Позиции (dx,dz) блоков шахты m относительно центра. */
-    public List<int[]> positions(int m) {
-        List<int[]> r = new ArrayList<>();
-        if (m == 0) {
-            for (int dz = -2; dz <= 1; dz++) for (int dx = 3; dx <= 10; dx++) r.add(new int[]{dx, dz});
-        } else if (m == 1) {
-            for (int dz = -2; dz <= 1; dz++) for (int dx = -10; dx <= -3; dx++) r.add(new int[]{dx, dz});
-        } else {
-            for (int dx = -2; dx <= 1; dx++) for (int dz = 3; dz <= 10; dz++) r.add(new int[]{dx, dz});
+    // ---------- барьеры вокруг базы ----------
+    /** Убирает барьеры вокруг острова (кроме блока ядра). */
+    public void clearBarrier(Base b) {
+        int cx = cx(b), cz = cz(b), y = y(), r = radius(b) + 4;
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dy = 1; dy <= 11; dy++) {
+                    Block blk = p.world.getBlockAt(cx + dx, y + dy, cz + dz);
+                    if (blk.getType() != Material.BARRIER) continue;
+                    if (dx == 0 && dz == 0 && dy == 1) continue;
+                    blk.setType(Material.AIR, false);
+                }
+            }
         }
-        return r;
     }
+
+    /** Невидимый купол: кольцо высотой 10, крыша и линия над стеной с воротами. */
+    public void buildBarrier(Base b) {
+        clearBarrier(b);
+        int cx = cx(b), cz = cz(b), y = y(), r0 = radius(b);
+        World w = p.world;
+        int r = r0 + 3;
+        double in = r0 + 0.5, out = r0 + 2.0;
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                double d2 = dx * dx + dz * dz;
+                if (d2 >= in * in && d2 < out * out) {
+                    for (int dy = 1; dy <= 10; dy++) w.getBlockAt(cx + dx, y + dy, cz + dz).setType(Material.BARRIER, false);
+                }
+                if (d2 < out * out) {
+                    w.getBlockAt(cx + dx, y + 11, cz + dz).setType(Material.BARRIER, false);
+                }
+            }
+        }
+        // линия вдоль стены: над стеной и за её краями
+        int z = cz + GATE_DZ, ch = chord(b);
+        for (int dx = -(ch + 3); dx <= ch + 3; dx++) {
+            int from = Math.abs(dx) <= ch ? 4 : 1;
+            for (int dy = from; dy <= 10; dy++) w.getBlockAt(cx + dx, y + dy, z).setType(Material.BARRIER, false);
+        }
+    }
+
+    // ---------- шахты ----------
+    /** Левый-верхний угол площадки 4x4 каждой шахты (dx, dz от центра). */
+    private static final int[][] PAD = {{4, -2}, {-7, -2}, {-2, 4}};
 
     public int unlockLevel(int m) {
         List<Integer> l = p.getConfig().getIntegerList("mines.unlock-core-level");
@@ -217,42 +255,86 @@ public final class Island {
         return l.get(Math.max(0, Math.min(level, l.size()) - 1));
     }
 
+    /** Позиции блоков {dx,dy,dz} (dy от 0) компактной фигурой, по центру площадки 4x4. */
+    public List<int[]> positions(int m, int count) {
+        int wx, wz, h;
+        if (count <= 4) {
+            wx = 2; wz = 2; h = 1;
+        } else if (count <= 8) {
+            wx = 2; wz = 2; h = 2;
+        } else if (count <= 16) {
+            wx = 4; wz = 2; h = 2;
+        } else {
+            wx = 4; wz = 4; h = 2;
+        }
+        int ox = PAD[m][0] + (4 - wx) / 2, oz = PAD[m][1] + (4 - wz) / 2;
+        List<int[]> r = new ArrayList<>();
+        for (int dy = 0; dy < h; dy++)
+            for (int dz = 0; dz < wz; dz++)
+                for (int dx = 0; dx < wx; dx++) r.add(new int[]{ox + dx, dy, oz + dz});
+        return r;
+    }
+
+    /** Центр площадки для голограммы. */
+    public Location mineCenter(Base b, int m) {
+        return new Location(p.world, cx(b) + PAD[m][0] + 2.0, y() + 3.4, cz(b) + PAD[m][1] + 2.0);
+    }
+
+    /** Красная рамка вокруг площадки. */
+    public void drawMineFrame(Base b, int m) {
+        int x0 = cx(b) + PAD[m][0], z0 = cz(b) + PAD[m][1];
+        for (int dx = -1; dx <= 4; dx++) {
+            for (int dz = -1; dz <= 4; dz++) {
+                boolean edge = dx == -1 || dx == 4 || dz == -1 || dz == 4;
+                if (edge) p.world.getBlockAt(x0 + dx, y(), z0 + dz).setType(Material.RED_CONCRETE, false);
+            }
+        }
+    }
+
+    /** Очищает объём площадки и ставит руду заново. */
     public void fillMine(Base b, int m) {
         if (b.core < unlockLevel(m)) return;
+        int x0 = cx(b) + PAD[m][0], z0 = cz(b) + PAD[m][1];
+        for (int dx = 0; dx < 4; dx++)
+            for (int dz = 0; dz < 4; dz++)
+                for (int dy = 1; dy <= 2; dy++) p.world.getBlockAt(x0 + dx, y() + dy, z0 + dz).setType(Material.AIR, false);
         Material ore = oreMat(b.mine[m]);
-        int n = mineCount(b.mine[m]);
-        List<int[]> pos = positions(m);
-        for (int i = 0; i < pos.size() && i < n; i++) {
-            int[] d = pos.get(i);
-            p.world.getBlockAt(cx(b) + d[0], y() + 1, cz(b) + d[1]).setType(ore, false);
+        for (int[] d : positions(m, mineCount(b.mine[m]))) {
+            p.world.getBlockAt(cx(b) + d[0], y() + 1 + d[1], cz(b) + d[2]).setType(ore, false);
         }
     }
 
     /** Номер шахты, которой принадлежит рудный блок, или -1. */
     public int mineAt(Base b, Block blk) {
-        if (blk.getY() != y() + 1) return -1;
+        int dy = blk.getY() - (y() + 1);
+        if (dy < 0 || dy > 1) return -1;
         int dx = blk.getX() - cx(b), dz = blk.getZ() - cz(b);
         for (int m = 0; m < 3; m++) {
             if (b.core < unlockLevel(m)) continue;
-            List<int[]> pos = positions(m);
-            int n = Math.min(mineCount(b.mine[m]), pos.size());
-            for (int i = 0; i < n; i++) {
-                int[] d = pos.get(i);
-                if (d[0] == dx && d[1] == dz) return blk.getType() == oreMat(b.mine[m]) ? m : -1;
+            for (int[] d : positions(m, mineCount(b.mine[m]))) {
+                if (d[0] == dx && d[1] == dy && d[2] == dz) return blk.getType() == oreMat(b.mine[m]) ? m : -1;
             }
         }
         return -1;
     }
 
     public int mineRemaining(Base b, int m) {
-        List<int[]> pos = positions(m);
-        int n = Math.min(mineCount(b.mine[m]), pos.size());
         Material ore = oreMat(b.mine[m]);
         int left = 0;
-        for (int i = 0; i < n; i++) {
-            int[] d = pos.get(i);
-            if (p.world.getBlockAt(cx(b) + d[0], y() + 1, cz(b) + d[1]).getType() == ore) left++;
+        for (int[] d : positions(m, mineCount(b.mine[m]))) {
+            if (p.world.getBlockAt(cx(b) + d[0], y() + 1 + d[1], cz(b) + d[2]).getType() == ore) left++;
         }
         return left;
+    }
+
+    /** Блок внутри площадки шахты или её рамки (там ничего нельзя ставить/ломать, кроме руды). */
+    public boolean inMineZone(Base b, Block blk) {
+        int dy = blk.getY() - y();
+        if (dy < 0 || dy > 3) return false;
+        int dx = blk.getX() - cx(b), dz = blk.getZ() - cz(b);
+        for (int m = 0; m < 3; m++) {
+            if (dx >= PAD[m][0] - 1 && dx <= PAD[m][0] + 4 && dz >= PAD[m][1] - 1 && dz <= PAD[m][1] + 4) return true;
+        }
+        return false;
     }
 }

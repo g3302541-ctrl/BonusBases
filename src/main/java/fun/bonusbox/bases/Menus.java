@@ -54,7 +54,7 @@ public final class Menus {
         if (c < 0) {
             l.add("&aМаксимальный уровень");
         } else {
-            l.add("&7Улучшение: &6" + BonusBases.num(c) + " монет");
+            l.add("&7Улучшение: &6" + BonusBases.num(c) + " поинтов");
             l.add("&aНажмите, чтобы улучшить");
         }
         return l;
@@ -68,7 +68,7 @@ public final class Menus {
         h.inv = inv;
 
         List<String> info = new ArrayList<>();
-        info.add("&7Монеты базы: &6" + BonusBases.num(b.coins));
+        info.add("&7Твои поинты: &6" + Math.max(0, Eco.look(pl.getUniqueId())));
         info.add("&7Команда: &f" + b.party.size() + "/" + p.getConfig().getInt("party.max", 3));
         long now = System.currentTimeMillis();
         if (b.shield > now) info.add("&7Щит: &b" + ((b.shield - now) / 60000) + " мин");
@@ -78,7 +78,7 @@ public final class Menus {
         // ядро
         List<String> core = new ArrayList<>();
         core.add("&7Уровень: &f" + b.core);
-        core.add("&7Монет в сутки: &6" + BonusBases.num(p.listVal("core.daily-coins", b.core)));
+        core.add("&7Поинтов в сутки: &6" + BonusBases.num(p.listVal("core.daily-coins", b.core)));
         core.addAll(costLines("core.upgrade-cost", b.core));
         inv.setItem(10, icon(Material.BEACON, "&dЯдро", core));
 
@@ -125,14 +125,14 @@ public final class Menus {
 
         // сбор монет ядра
         List<String> v = new ArrayList<>();
-        v.add("&7Накоплено: &6" + BonusBases.num(b.vault));
+        v.add("&7Накоплено поинтов: &6" + BonusBases.num(b.vault));
         v.add("&aНажмите, чтобы забрать");
         inv.setItem(29, icon(Material.GOLD_INGOT, "&6Монеты ядра", v));
 
         // рейд-ключ
         List<String> k = new ArrayList<>();
         k.add("&7Найдёт случайную базу для рейда");
-        k.add("&7Цена: &6" + BonusBases.num(p.getConfig().getDouble("raid.key-cost", 5000)) + " монет");
+        k.add("&7Цена: &6" + BonusBases.num(p.getConfig().getDouble("raid.key-cost", 5000)) + " поинтов");
         k.add("&aНажмите, чтобы купить");
         inv.setItem(31, icon(Material.TRIPWIRE_HOOK, "&cРейд-ключ", k));
 
@@ -158,20 +158,19 @@ public final class Menus {
                 if (take < 1) {
                     BonusBases.msg(pl, "В ядре пока пусто.");
                 } else {
-                    b.vault -= take;
-                    b.coins += take;
-                    p.dirty = true;
-                    BonusBases.msg(pl, "Забрано монет: &6" + BonusBases.num(take));
+                    if (Eco.give(pl.getUniqueId(), (int) take)) {
+                        b.vault -= take;
+                        p.dirty = true;
+                        BonusBases.msg(pl, "Получено поинтов: &6" + BonusBases.num(take));
+                    } else {
+                        BonusBases.msg(pl, "&cНе удалось выдать поинты (PlayerPoints).");
+                    }
                 }
             }
             case 31 -> {
                 double c = p.getConfig().getDouble("raid.key-cost", 5000);
-                if (b.coins < c) {
-                    BonusBases.msg(pl, "Не хватает монет базы.");
-                } else {
-                    b.coins -= c;
+                if (p.payPoints(pl, (int) c)) {
                     p.give(pl, p.raidKey(1));
-                    p.dirty = true;
                     BonusBases.msg(pl, "Куплен рейд-ключ.");
                 }
             }
@@ -187,13 +186,7 @@ public final class Menus {
             BonusBases.msg(pl, "Уже максимальный уровень.");
             return false;
         }
-        if (b.coins < c) {
-            BonusBases.msg(pl, "Не хватает монет базы: нужно &6" + BonusBases.num(c));
-            return false;
-        }
-        b.coins -= c;
-        p.dirty = true;
-        return true;
+        return p.payPoints(pl, (int) c);
     }
 
     private void upgrade(Player pl, Base b, String what) {
@@ -203,6 +196,7 @@ public final class Menus {
                 b.core++;
                 for (int m = 0; m < 3; m++) {
                     if (b.core == p.island.unlockLevel(m)) {
+                        p.island.drawMineFrame(b, m);
                         p.island.fillMine(b, m);
                         b.empty[m] = false;
                     }
@@ -234,6 +228,7 @@ public final class Menus {
                 b.size++;
                 p.island.buildPlatform(b, false);
                 p.island.buildGate(b);
+                p.island.buildBarrier(b);
                 BonusBases.msg(pl, "Остров увеличен! Радиус: &f" + p.island.radius(b));
             }
             default -> {
@@ -268,7 +263,7 @@ public final class Menus {
             List<String> l = new ArrayList<>();
             l.add("&7Твой личный летающий остров:");
             l.add("&7ядро, шахты, ворота и рейды.");
-            l.add("&7Цена: &6" + p.getConfig().getInt("buy.amount", 1) + " Призрачная монета");
+            l.add("&7Цена: &6" + p.getConfig().getInt("buy.amount", 1) + " Монета базы");
             l.add("&aНажмите, чтобы купить");
             inv.setItem(13, icon(Material.GRASS_BLOCK, "&aКупить базу", l));
         }
@@ -284,8 +279,8 @@ public final class Menus {
             return;
         }
         int price = p.getConfig().getInt("buy.amount", 1);
-        if (!p.takeGhostCoins(pl, price)) {
-            BonusBases.msg(pl, "&cНужна Призрачная монета: " + price + " шт.");
+        if (!p.takeBaseCoins(pl, price)) {
+            BonusBases.msg(pl, "&cНужна Монета базы: " + price + " шт.");
             return;
         }
         pl.closeInventory();

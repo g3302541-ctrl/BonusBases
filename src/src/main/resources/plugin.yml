@@ -1,0 +1,12 @@
+name: BonusBases
+version: 1.0.0
+main: fun.bonusbox.bases.BonusBases
+api-version: '1.21'
+description: Летающие базы, ядро, шахты и рейды для BonusBox
+commands:
+  base:
+    description: Базы
+    aliases: [bb, bases]
+permissions:
+  bonusbases.admin:
+    default: op

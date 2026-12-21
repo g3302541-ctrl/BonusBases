@@ -1,0 +1,67 @@
+# ===== BonusBases =====
+# ВАЙП: останови сервер, удали plugins/BonusBases/data.yml и запусти.
+# Мир баз (папка с именем из world) удалится сам при запуске, если data.yml нет.
+
+world: bases
+spacing: 256        # расстояние между центрами островов
+base-y: 100         # высота поверхности острова
+
+buy:
+  item-model: "boxpvp:ghost_coin"   # чем платим за базу (бумага с этой моделью)
+  amount: 1
+
+core:
+  use-display: true                 # рисовать ядро моделью из ресурс-пака
+  block: BEACON                     # блок ядра, если use-display: false
+  display-scale: 1.0
+  models: ["ghostcandy:base_core_1", "ghostcandy:base_core_2", "ghostcandy:base_core_3"]
+  model-from-level: [1, 4, 8]       # с какого уровня ядра какая модель
+  daily-coins: [100, 200, 350, 550, 800, 1100, 1500, 2000, 2600, 3300]   # монет в сутки по уровням 1..10
+  vault-days: 2                     # сколько суток копится в ядре максимум
+  upgrade-cost: [500, 1500, 4000, 9000, 18000, 35000, 60000, 100000, 150000]   # цена перехода с уровня 1,2,3...
+
+gate:
+  materials: [OAK_PLANKS, COPPER_BLOCK, IRON_BLOCK, DIAMOND_BLOCK, NETHERITE_BLOCK]
+  hp: [100, 250, 600, 1200, 2500]
+  wall-material: STONE_BRICKS
+  upgrade-cost: [1000, 4000, 12000, 30000]
+
+protection:                         # защита ядра
+  core-hp: [200, 500, 1000, 2000, 4000]
+  regen-per-minute: [5, 10, 20, 40, 80]
+  upgrade-cost: [1500, 5000, 15000, 40000]
+
+size:
+  radius: [12, 14, 16, 18, 20]
+  upgrade-cost: [2000, 8000, 25000, 60000]
+
+mines:
+  unlock-core-level: [1, 4, 7]      # с какого уровня ядра открывается шахта 1/2/3
+  ores: [DIAMOND_BLOCK, EMERALD_BLOCK, NETHERITE_BLOCK, OBSIDIAN]   # руда по уровню шахты 1..4
+  counts: [4, 8, 16, 32]            # блоков за одно обновление
+  upgrade-cost: [2000, 8000, 25000]
+  refills-per-day: 5                # обновлений в сутки на КАЖДУЮ шахту
+  refill-delay-seconds: 30          # через сколько после опустошения обновляется
+
+party:
+  max: 3
+invite-seconds: 60
+
+raid:
+  duration-minutes: 10
+  level-range: 2                    # рейдить можно базы с уровнем ядра +-N
+  require-owner-online: false
+  min-vault: 50                     # у цели должно быть в ядре минимум
+  loot-percent: 0.15                # какую часть накопленного ядра забирает рейдер
+  loot-max: 50000
+  shield-hours: 6                   # щит у цели после успешного рейда
+  key-cost: 5000                    # цена рейд-ключа в монетах базы
+  key-model: "ghostcandy:raid_key"
+  damage:                           # урон за удар по воротам/ядру
+    hand: 2
+    wooden: 4
+    stone: 6
+    golden: 8
+    iron: 10
+    diamond: 16
+    netherite: 24

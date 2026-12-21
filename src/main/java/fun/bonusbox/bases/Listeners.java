@@ -84,6 +84,10 @@ public final class Listeners implements Listener {
             return;
         }
         int m = p.island.mineAt(b, blk);
+        if (m < 0 && p.island.inMineZone(b, blk)) {
+            e.setCancelled(true);
+            return;
+        }
         if (m >= 0) {
             e.setDropItems(false);
             e.setExpToDrop(0);
@@ -118,7 +122,7 @@ public final class Listeners implements Listener {
             return;
         }
         Block blk = e.getBlock();
-        if (p.island.isWallBlock(b, blk) || p.island.isCoreBlock(b, blk)) e.setCancelled(true);
+        if (p.island.isWallBlock(b, blk) || p.island.isCoreBlock(b, blk) || p.island.inMineZone(b, blk)) e.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGH)
