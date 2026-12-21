@@ -87,9 +87,6 @@ public final class Listeners implements Listener {
                 e.setCancelled(true);
                 return;
             }
-            e.setDropItems(false);
-            e.setExpToDrop(0);
-            p.give(pl, new ItemStack(blk.getType()));
             rr.oreTaken++;
             final int rmine = rm;
             Bukkit.getScheduler().runTask(p, () -> checkMineEmpty(null, b, rmine));
@@ -103,18 +100,43 @@ public final class Listeners implements Listener {
             e.setCancelled(true);
             return;
         }
+        if (blk.getState() instanceof org.bukkit.block.Chest ch
+                && ch.getPersistentDataContainer().has(p.KEY_LOCKCHEST, PersistentDataType.BYTE)) {
+            e.setDropItems(false);
+            blk.getWorld().dropItemNaturally(blk.getLocation().add(0.5, 0.5, 0.5), p.lockChest(1));
+        }
         int m = p.island.mineAt(b, blk);
         if (m < 0 && p.island.inMineZone(b, blk)) {
             e.setCancelled(true);
             return;
         }
         if (m >= 0) {
-            e.setDropItems(false);
-            e.setExpToDrop(0);
-            p.give(pl, new ItemStack(blk.getType()));
+            // обычная добыча: блок ломается как любой другой (дальше работает ваша автопродажа)
             final int mine = m;
             Bukkit.getScheduler().runTask(p, () -> checkMineEmpty(pl, b, mine));
         }
+    }
+
+    /** Взлом сундука с замком: клик нужно удерживать N секунд (событие повторяется, пока кнопка зажата). */
+    private void hackChest(Raids.Raid r, Player pl, Block blk, org.bukkit.block.Container cont) {
+        long now = System.currentTimeMillis();
+        long need = p.getConfig().getInt("chest.lock-seconds", 10) * 1000L;
+        if (r.hackBlock == null || !r.hackBlock.equals(blk) || now - r.hackLast > 700) {
+            r.hackBlock = blk;
+            r.hackStart = now;
+        }
+        r.hackLast = now;
+        long done = now - r.hackStart;
+        if (done >= need) {
+            r.unlocked.add(blk);
+            r.hackBlock = null;
+            pl.sendActionBar(BonusBases.c("&aЗамок взломан!"));
+            pl.openInventory(cont.getInventory());
+            return;
+        }
+        int total = 20, filled = (int) (total * done / need);
+        pl.sendActionBar(BonusBases.c("&6Взлом: &a" + "█".repeat(filled) + "&7" + "█".repeat(total - filled)
+                + " &f" + ((need - done + 999) / 1000) + " с"));
     }
 
     private void checkMineEmpty(Player pl, Base b, int m) {
@@ -143,7 +165,14 @@ public final class Listeners implements Listener {
             return;
         }
         Block blk = e.getBlock();
-        if (p.island.isWallBlock(b, blk) || p.island.isCoreBlock(b, blk) || p.island.inMineZone(b, blk)) e.setCancelled(true);
+        if (p.island.isWallBlock(b, blk) || p.island.isCoreBlock(b, blk) || p.island.inMineZone(b, blk)) {
+            e.setCancelled(true);
+            return;
+        }
+        if (p.isLockChest(e.getItemInHand()) && blk.getState() instanceof org.bukkit.block.Chest ch) {
+            ch.getPersistentDataContainer().set(p.KEY_LOCKCHEST, PersistentDataType.BYTE, (byte) 1);
+            ch.update();
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -166,6 +195,11 @@ public final class Listeners implements Listener {
                 if (p.island.isGateBlock(r.target, blk) && !r.target.gateDown) p.raids.hitGate(r, pl);
                 else if (p.island.isCoreBlock(r.target, blk)) p.raids.hitCore(r, pl);
             }
+            if (r.coreBroken && a == Action.LEFT_CLICK_BLOCK && e.getClickedBlock() != null
+                    && p.baseAt(e.getClickedBlock().getLocation()) == r.target
+                    && p.island.mineAt(r.target, e.getClickedBlock()) >= 0) {
+                return; // руду в шахтах цели ломать можно
+            }
             if (r.coreBroken && a == Action.RIGHT_CLICK_BLOCK && e.getClickedBlock() != null) {
                 Block cb2 = e.getClickedBlock();
                 if (p.island.isCoreBlock(r.target, cb2)) {
@@ -173,8 +207,12 @@ public final class Listeners implements Listener {
                     e.setCancelled(true);
                     return;
                 }
-                if (p.baseAt(cb2.getLocation()) == r.target && cb2.getState() instanceof org.bukkit.block.Container) {
-                    return; // сундуки разграбляемой базы открывать можно
+                if (p.baseAt(cb2.getLocation()) == r.target && cb2.getState() instanceof org.bukkit.block.Container cont) {
+                    boolean locked = cont.getPersistentDataContainer().has(p.KEY_LOCKCHEST, PersistentDataType.BYTE);
+                    if (!locked || r.unlocked.contains(cb2)) return; // обычные сундуки открываются сразу
+                    e.setCancelled(true);
+                    hackChest(r, pl, cb2, cont);
+                    return;
                 }
             }
             if (a != Action.PHYSICAL) e.setCancelled(true);
@@ -402,6 +440,7 @@ public final class Listeners implements Listener {
             p.raids.end(r, false);
         } else {
             r.waiting = true;
+            r.backAt = System.currentTimeMillis() + p.getConfig().getLong("raid.back-delay-seconds", 20) * 1000L;
         }
     }
 
@@ -412,6 +451,7 @@ public final class Listeners implements Listener {
         e.setRespawnLocation(r.origin != null ? r.origin : p.mainSpawn());
         int left = p.getConfig().getInt("raid.max-deaths", 3) - r.deaths;
         Bukkit.getScheduler().runTaskLater(p, () -> BonusBases.msg(e.getPlayer(),
-                "Ты погиб. Осталось попыток: &f" + left + "&f. Вернуться на рейд: &a/base back"), 5L);
+                "Ты погиб. Осталось попыток: &f" + left + "&f. Вернуться на рейд через &f"
+                + p.getConfig().getLong("raid.back-delay-seconds", 20) + " &fсек: &a/base back"), 5L);
     }
 }

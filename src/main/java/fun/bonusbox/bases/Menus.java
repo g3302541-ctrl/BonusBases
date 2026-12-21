@@ -74,10 +74,26 @@ public final class Menus {
 
     // ---------- главное меню базы ----------
     public void openMaster(Player pl, Base b) {
-        p.accrue(b);
         MenuHolder h = new MenuHolder("master", b.owner);
         Inventory inv = Bukkit.createInventory(h, 54, BonusBases.c("&#B987F5База: &f" + b.ownerName));
         h.inv = inv;
+        fillMaster(inv, pl, b);
+        pl.openInventory(inv);
+    }
+
+    /** Раз в секунду обновляет открытые меню мастера (таймеры, поинты, состояние). */
+    public void refreshOpen() {
+        for (Player pl : Bukkit.getOnlinePlayers()) {
+            Inventory top = pl.getOpenInventory().getTopInventory();
+            if (top.getHolder() instanceof MenuHolder h && h.type.equals("master")) {
+                Base b = p.bases.get(h.base);
+                if (b != null) fillMaster(top, pl, b);
+            }
+        }
+    }
+
+    private void fillMaster(Inventory inv, Player pl, Base b) {
+        p.accrue(b);
 
         List<String> info = new ArrayList<>();
         info.add("&7Твои поинты: &6" + Math.max(0, Eco.look(pl.getUniqueId())));
@@ -179,6 +195,19 @@ public final class Menus {
         k.add("&aНажмите, чтобы купить");
         inv.setItem(31, decorate(p.raidKey(1), "&cРейд-ключ", k));
 
+        // сундуки
+        List<String> c1 = new ArrayList<>();
+        c1.add("&7Обычный сундук для базы.");
+        c1.add("&7Цена: &6" + BonusBases.num(p.getConfig().getDouble("chest.cost", 500)) + " поинтов");
+        c1.add("&aНажмите, чтобы купить");
+        inv.setItem(33, icon(Material.CHEST, "&eСундук", c1));
+        List<String> c2 = new ArrayList<>();
+        c2.add("&7Рейдер открывает его, удерживая клик");
+        c2.add("&f" + p.getConfig().getInt("chest.lock-seconds", 10) + " &7секунд — рейд дольше.");
+        c2.add("&7Цена: &6" + BonusBases.num(p.getConfig().getDouble("chest.lock-cost", 1000)) + " поинтов");
+        c2.add("&aНажмите, чтобы купить");
+        inv.setItem(34, decorate(p.lockChest(1), "&6Сундук с замком", c2));
+
         // динамит для рейдов
         List<Double> dcost = p.getConfig().getDoubleList("dynamite.cost");
         for (int t = 1; t <= 3; t++) {
@@ -190,7 +219,6 @@ public final class Menus {
             inv.setItem(36 + t, decorate(p.dynamite(t, 1), p.getConfig().getStringList("dynamite.names").get(t - 1), dl));
         }
 
-        pl.openInventory(inv);
     }
 
     public void clickMaster(Player pl, Base b, int slot) {
@@ -235,6 +263,18 @@ public final class Menus {
                 if (p.payPoints(pl, (int) c)) {
                     p.give(pl, p.raidKey(1));
                     BonusBases.msg(pl, "Куплен рейд-ключ.");
+                }
+            }
+            case 33 -> {
+                if (p.payPoints(pl, (int) p.getConfig().getDouble("chest.cost", 500))) {
+                    p.give(pl, new ItemStack(Material.CHEST));
+                    BonusBases.msg(pl, "Куплен сундук.");
+                }
+            }
+            case 34 -> {
+                if (p.payPoints(pl, (int) p.getConfig().getDouble("chest.lock-cost", 1000))) {
+                    p.give(pl, p.lockChest(1));
+                    BonusBases.msg(pl, "Куплен сундук с замком.");
                 }
             }
             case 37, 38, 39 -> {

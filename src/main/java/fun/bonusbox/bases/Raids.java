@@ -35,6 +35,12 @@ public final class Raids {
         public boolean looted;
         /** рейдер погиб и ждёт /base back */
         public boolean waiting;
+        /** когда можно вернуться командой /base back */
+        public long backAt;
+        /** взлом сундука с замком: игрок -> блок и время */
+        public org.bukkit.block.Block hackBlock;
+        public long hackStart, hackLast;
+        public java.util.Set<org.bukkit.block.Block> unlocked = new java.util.HashSet<>();
         public int oreTaken;
         public double lootPoints;
 

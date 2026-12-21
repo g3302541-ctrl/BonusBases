@@ -57,7 +57,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
     public Menus menus;
     public Holos holos;
 
-    public NamespacedKey KEY_CORE, KEY_MASTER, KEY_SELLER, KEY_RAIDKEY, KEY_HOLO, KEY_BASECOIN, KEY_DYNAMITE;
+    public NamespacedKey KEY_CORE, KEY_MASTER, KEY_SELLER, KEY_RAIDKEY, KEY_HOLO, KEY_BASECOIN, KEY_DYNAMITE, KEY_LOCKCHEST;
 
     private File dataFile;
     private final Map<UUID, Object[]> invites = new HashMap<>(); // target -> {ownerUUID, "guest"/"party", expireMs}
@@ -112,6 +112,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         KEY_HOLO = new NamespacedKey(this, "holo");
         KEY_BASECOIN = new NamespacedKey(this, "basecoin");
         KEY_DYNAMITE = new NamespacedKey(this, "dynamite");
+        KEY_LOCKCHEST = new NamespacedKey(this, "lockchest");
         spacing = getConfig().getInt("spacing", 256);
         baseY = getConfig().getInt("base-y", 100);
 
@@ -134,6 +135,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         Bukkit.getScheduler().runTaskTimer(this, this::mineTick, 20L, 20L);
         Bukkit.getScheduler().runTaskTimer(this, () -> holos.tick(), 20L, 20L);
         Bukkit.getScheduler().runTaskTimer(this, () -> raids.tick(), 20L, 20L);
+        Bukkit.getScheduler().runTaskTimer(this, () -> menus.refreshOpen(), 20L, 20L);
     }
 
     @Override
@@ -376,6 +378,25 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         if (k != null) meta.setItemModel(k);
         it.setItemMeta(meta);
         return it;
+    }
+
+    /** Сундук с замком: рейдер открывает его долгим удержанием клика. */
+    public ItemStack lockChest(int amount) {
+        ItemStack it = new ItemStack(Material.CHEST, Math.max(1, amount));
+        ItemMeta meta = it.getItemMeta();
+        meta.displayName(noItalic("&6Сундук с замком"));
+        List<Component> lore = new ArrayList<>();
+        lore.add(noItalic("&7Рейдер открывает его, удерживая клик"));
+        lore.add(noItalic("&f" + getConfig().getInt("chest.lock-seconds", 10) + " &7секунд."));
+        meta.lore(lore);
+        meta.getPersistentDataContainer().set(KEY_LOCKCHEST, PersistentDataType.BYTE, (byte) 1);
+        it.setItemMeta(meta);
+        return it;
+    }
+
+    public boolean isLockChest(ItemStack it) {
+        if (it == null || !it.hasItemMeta()) return false;
+        return it.getItemMeta().getPersistentDataContainer().has(KEY_LOCKCHEST, PersistentDataType.BYTE);
     }
 
     /** Динамит типа 1..4. */
@@ -691,7 +712,9 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                 Raids.Raid r = raids.byRaider.get(pl.getUniqueId());
                 if (r == null) msg(pl, "Ты не в рейде.");
                 else if (!r.waiting) msg(pl, "Ты уже на рейде. Возвращаться нужно только после смерти.");
-                else {
+                else if (System.currentTimeMillis() < r.backAt) {
+                    msg(pl, "Подожди ещё &f" + ((r.backAt - System.currentTimeMillis() + 999) / 1000) + " &fсек.");
+                } else {
                     r.waiting = false;
                     pl.teleport(island.raidSpawn(r.target));
                     msg(pl, "Ты снова на рейде. Осталось попыток: &f"

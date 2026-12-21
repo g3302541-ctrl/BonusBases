@@ -30,7 +30,7 @@ gate:
   hp: [300, 700, 1500, 3000, 6000]
   wall-material: STONE_BRICKS
   repair-hp: 1000                   # сколько HP возвращает одна починка у мастера
-  repair-cost: 5000                 # цена одной починки в поинтах
+  repair-cost: 2500                 # цена одной починки в поинтах
   repair-cooldown-seconds: 60       # пауза между починками
   upgrade-cost: [15000, 40000, 90000, 180000]
 
@@ -57,6 +57,7 @@ invite-seconds: 60
 
 raid:
   duration-minutes: 10
+  back-delay-seconds: 20            # через сколько секунд после смерти можно вернуться на рейд (/base back)
   max-deaths: 3                     # сколько раз можно умереть на базе (после этого рейд провален)
   cooldown-minutes: 20              # пауза между рейдами одного игрока
   level-range: 2                    # рейдить можно базы с уровнем ядра +-N
@@ -77,6 +78,12 @@ raid:
     iron: 3
     diamond: 4
     netherite: 5
+
+# Сундуки у мастера базы
+chest:
+  cost: 500
+  lock-cost: 1000
+  lock-seconds: 10                  # сколько секунд рейдер удерживает клик, чтобы открыть сундук с замком
 
 # Динамит: 1-3 продаёт мастер базы за поинты, 4 только за донат: /base give <ник> dynamite 4 1
 dynamite:
