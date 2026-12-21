@@ -23,11 +23,15 @@ core:
   collect-min-mult: 0.6
   vault-days: 1                     # потолок накопления: столько суток выработки, дальше не копится
   upgrade-cost: [10000, 20000, 40000, 70000, 110000, 160000, 220000, 300000, 400000]
+  restore-cost: [3000, 5000, 8000, 12000, 17000, 23000, 30000, 40000, 50000, 60000]   # цена восстановления разрушенного ядра по уровню
 
 gate:
   materials: [OAK_PLANKS, COPPER_BLOCK, IRON_BLOCK, DIAMOND_BLOCK, NETHERITE_BLOCK]
   hp: [300, 700, 1500, 3000, 6000]
   wall-material: STONE_BRICKS
+  repair-hp: 1000                   # сколько HP возвращает одна починка у мастера
+  repair-cost: 5000                 # цена одной починки в поинтах
+  repair-cooldown-seconds: 60       # пауза между починками
   upgrade-cost: [15000, 40000, 90000, 180000]
 
 protection:                         # защита ядра
@@ -58,10 +62,10 @@ raid:
   level-range: 2                    # рейдить можно базы с уровнем ядра +-N
   require-owner-online: false
   min-vault: 0                   # у цели в ядре должно быть минимум поинтов
-  loot-percent: 0.4                 # часть накопленных поинтов ядра
+  loot-percent: 0.4                 # часть накопленных поинтов ядра, которую забирает рейдер (ПКМ по ядру)
   loot-max: 100000
-  loot-mine-percent: 0.3            # часть руды, оставшейся в его шахтах
-  shield-hours: 6                   # щит у цели после успешного рейда
+  loot-minutes: 5                   # сколько минут даётся на разграбление после разрушения ядра
+  shield-hours: 1                   # щит у цели после разрушения ядра (время на восстановление)
   key-cost: 10000                   # цена рейд-ключа в поинтах
   key-model: "ghostcandy:raid_key"
   hit-cooldown-ms: 1000             # пауза между ударами рукой/инструментом
@@ -78,5 +82,5 @@ raid:
 dynamite:
   names: ["&eМалый динамит", "&6Средний динамит", "&cТяжёлый динамит", "&#B464FA☢ Ядерный динамит"]
   models: ["ghostcandy:dynamite_1", "ghostcandy:dynamite_2", "ghostcandy:dynamite_3", "ghostcandy:dynamite_4"]
-  damage: [250, 800, 2500, 7000]    # урон по воротам / ядру
+  damage: [250, 800, 1500, 2500]    # урон по воротам / ядру
   cost: [3000, 8000, 20000]         # цена типов 1-3 в поинтах

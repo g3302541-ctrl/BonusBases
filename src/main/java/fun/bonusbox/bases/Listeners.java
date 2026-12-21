@@ -74,11 +74,31 @@ public final class Listeners implements Listener {
         if (p.world == null || !e.getBlock().getWorld().equals(p.world)) return;
         if (pl.hasPermission("bonusbases.admin") && pl.getGameMode() == org.bukkit.GameMode.CREATIVE) return;
         Base b = p.baseAt(e.getBlock().getLocation());
-        if (b == null || p.raids.byRaider.containsKey(pl.getUniqueId()) || !b.isMember(pl.getUniqueId())) {
+        Raids.Raid rr = p.raids.byRaider.get(pl.getUniqueId());
+        if (b == null) {
             e.setCancelled(true);
             return;
         }
         Block blk = e.getBlock();
+        if (rr != null) {
+            // рейдер после разрушения ядра может добывать руду в шахтах цели
+            int rm = p.island.mineAt(b, blk);
+            if (rr.target != b || !rr.coreBroken || rm < 0) {
+                e.setCancelled(true);
+                return;
+            }
+            e.setDropItems(false);
+            e.setExpToDrop(0);
+            p.give(pl, new ItemStack(blk.getType()));
+            rr.oreTaken++;
+            final int rmine = rm;
+            Bukkit.getScheduler().runTask(p, () -> checkMineEmpty(null, b, rmine));
+            return;
+        }
+        if (!b.isMember(pl.getUniqueId())) {
+            e.setCancelled(true);
+            return;
+        }
         if (p.island.isWallBlock(b, blk) || p.island.isCoreBlock(b, blk)) {
             e.setCancelled(true);
             return;
@@ -102,6 +122,7 @@ public final class Listeners implements Listener {
         b.empty[m] = true;
         b.emptyAt[m] = System.currentTimeMillis();
         p.dirty = true;
+        if (pl == null) return;
         int left = p.refillLimit(b) - p.refillsUsed(b, m);
         if (left > 0) {
             BonusBases.msg(pl, "Шахта " + (m + 1) + " обновится через &f"
@@ -142,8 +163,19 @@ public final class Listeners implements Listener {
             }
             if (a == Action.LEFT_CLICK_BLOCK && e.getClickedBlock() != null) {
                 Block blk = e.getClickedBlock();
-                if (p.island.isGateBlock(r.target, blk) && !r.gateOpen) p.raids.hitGate(r, pl);
+                if (p.island.isGateBlock(r.target, blk) && !r.target.gateDown) p.raids.hitGate(r, pl);
                 else if (p.island.isCoreBlock(r.target, blk)) p.raids.hitCore(r, pl);
+            }
+            if (r.coreBroken && a == Action.RIGHT_CLICK_BLOCK && e.getClickedBlock() != null) {
+                Block cb2 = e.getClickedBlock();
+                if (p.island.isCoreBlock(r.target, cb2)) {
+                    p.raids.takeVault(r, pl);
+                    e.setCancelled(true);
+                    return;
+                }
+                if (p.baseAt(cb2.getLocation()) == r.target && cb2.getState() instanceof org.bukkit.block.Container) {
+                    return; // сундуки разграбляемой базы открывать можно
+                }
             }
             if (a != Action.PHYSICAL) e.setCancelled(true);
             return;
@@ -187,6 +219,10 @@ public final class Listeners implements Listener {
                 e.setCancelled(true);
                 Raids.Raid rr = p.raids.byRaider.get(pl.getUniqueId());
                 if (rr != null && rr.target == b) {
+                    if (rr.coreBroken) {
+                        p.raids.takeVault(rr, pl);
+                        return;
+                    }
                     int dt = p.dynamiteType(pl.getInventory().getItemInMainHand());
                     if (dt > 0) p.raids.useDynamite(rr, pl, dt, false);
                     return;
@@ -288,7 +324,7 @@ public final class Listeners implements Listener {
             }
             return;
         }
-        if (r != null && r.target == b && !r.gateOpen) {
+        if (r != null && r.target == b && !r.target.gateDown) {
             if (to.getZ() >= p.island.cz(b) + Island.GATE_DZ) e.setCancelled(true);
         }
     }
@@ -358,15 +394,14 @@ public final class Listeners implements Listener {
         Player pl = e.getEntity();
         Raids.Raid r = p.raids.byRaider.get(pl.getUniqueId());
         if (r == null) return;
-        e.setKeepInventory(true);
-        e.getDrops().clear();
-        e.setKeepLevel(true);
-        e.setDroppedExp(0);
+        // инвентарь НЕ сохраняется: вещи падают как обычно
         r.deaths++;
         int max = p.getConfig().getInt("raid.max-deaths", 3);
         if (r.deaths >= max) {
             BonusBases.msg(pl, "&cТы потерял все попытки на этой базе.");
             p.raids.end(r, false);
+        } else {
+            r.waiting = true;
         }
     }
 
@@ -374,8 +409,9 @@ public final class Listeners implements Listener {
     public void onRespawn(org.bukkit.event.player.PlayerRespawnEvent e) {
         Raids.Raid r = p.raids.byRaider.get(e.getPlayer().getUniqueId());
         if (r == null) return;
-        e.setRespawnLocation(p.island.raidSpawn(r.target));
+        e.setRespawnLocation(r.origin != null ? r.origin : p.mainSpawn());
         int left = p.getConfig().getInt("raid.max-deaths", 3) - r.deaths;
-        Bukkit.getScheduler().runTaskLater(p, () -> BonusBases.msg(e.getPlayer(), "Ты вернулся на базу. Осталось попыток: &f" + left), 5L);
+        Bukkit.getScheduler().runTaskLater(p, () -> BonusBases.msg(e.getPlayer(),
+                "Ты погиб. Осталось попыток: &f" + left + "&f. Вернуться на рейд: &a/base back"), 5L);
     }
 }

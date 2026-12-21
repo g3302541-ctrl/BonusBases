@@ -109,6 +109,31 @@ public final class Menus {
         prot.addAll(costLines("protection.upgrade-cost", b.prot));
         inv.setItem(12, icon(Material.SHIELD, "&bЗащита ядра", prot));
 
+        // ремонт ворот
+        List<String> rg = new ArrayList<>();
+        double gmax = p.raids.gateMax(b);
+        rg.add(b.gateDown ? "&cВорота разрушены" : "&7Прочность: &f" + (long) p.raids.gateHp(b) + "&7/&f" + (long) gmax);
+        rg.add("&7Починка: &a+" + (long) p.getConfig().getDouble("gate.repair-hp", 1000) + " HP &7за &6"
+                + BonusBases.num(p.getConfig().getDouble("gate.repair-cost", 5000)) + " поинтов");
+        long cdLeft = Math.max(0, (b.gateRepairAt + p.getConfig().getLong("gate.repair-cooldown-seconds", 60) * 1000L
+                - System.currentTimeMillis() + 999) / 1000);
+        rg.add(cdLeft > 0 ? "&7Следующая починка через: &f" + cdLeft + " сек" : "&aМожно чинить прямо сейчас");
+        inv.setItem(14, icon(Material.ANVIL, "&6Починить ворота", rg));
+
+        // восстановление ядра
+        List<String> rc = new ArrayList<>();
+        if (b.coreDown) {
+            rc.add("&cЯдро разрушено! Доход не копится.");
+            double rcost = p.cost("core.restore-cost", b.core);
+            rc.add("&7Цена восстановления: &6" + BonusBases.num(rcost < 0 ? 0 : rcost) + " поинтов");
+            rc.add("&aНажмите, чтобы восстановить");
+        } else {
+            rc.add("&aЯдро цело.");
+            rc.add("&7Прочность: &f" + (long) p.raids.coreHp(b) + "&7/&f" + (long) p.raids.coreMax(b));
+            rc.add("&7Восстанавливается само.");
+        }
+        inv.setItem(15, icon(Material.BEACON, "&dСостояние ядра", rc));
+
         // размер
         List<String> size = new ArrayList<>();
         size.add("&7Уровень: &f" + b.size + "&7/5");
@@ -178,10 +203,17 @@ public final class Menus {
             case 11 -> upgrade(pl, b, "gate");
             case 12 -> upgrade(pl, b, "prot");
             case 13 -> upgrade(pl, b, "size");
+            case 14 -> repairGate(pl, b);
+            case 15 -> restoreCore(pl, b);
             case 19 -> upgradeMine(pl, b, 0);
             case 20 -> upgradeMine(pl, b, 1);
             case 21 -> upgradeMine(pl, b, 2);
             case 29 -> {
+                if (b.coreDown) {
+                    BonusBases.msg(pl, "Ядро разрушено. Сначала восстанови его.");
+                    openMaster(pl, b);
+                    return;
+                }
                 p.accrue(b);
                 double mult = p.collectMult(b);
                 double take = Math.floor(b.vault * mult);
@@ -232,6 +264,10 @@ public final class Menus {
     private void upgrade(Player pl, Base b, String what) {
         switch (what) {
             case "core" -> {
+                if (b.coreDown) {
+                    BonusBases.msg(pl, "Сначала восстанови ядро.");
+                    return;
+                }
                 if (!pay(pl, b, p.cost("core.upgrade-cost", b.core))) return;
                 b.core++;
                 for (int m = 0; m < 3; m++) {
@@ -251,12 +287,19 @@ public final class Menus {
                 }
                 if (!pay(pl, b, p.cost("gate.upgrade-cost", b.gate))) return;
                 b.gate++;
+                b.gateHp = -1;
+                b.gateDown = false;
                 p.island.buildGate(b);
                 BonusBases.msg(pl, "Ворота улучшены до уровня &f" + b.gate);
             }
             case "prot" -> {
+                if (b.raider != null) {
+                    BonusBases.msg(pl, "Во время рейда нельзя.");
+                    return;
+                }
                 if (!pay(pl, b, p.cost("protection.upgrade-cost", b.prot))) return;
                 b.prot++;
+                if (!b.coreDown) b.coreHp = -1;
                 BonusBases.msg(pl, "Защита ядра улучшена до уровня &f" + b.prot);
             }
             case "size" -> {
@@ -265,15 +308,72 @@ public final class Menus {
                     return;
                 }
                 if (!pay(pl, b, p.cost("size.upgrade-cost", b.size))) return;
+                int oldR = p.island.radius(b);
                 b.size++;
-                p.island.buildPlatform(b, false);
-                p.island.buildGate(b);
-                p.island.buildBarrier(b);
+                p.island.scheduleRebuild(b, oldR);
                 BonusBases.msg(pl, "Остров увеличен! Радиус: &f" + p.island.radius(b));
             }
             default -> {
             }
         }
+    }
+
+    private void repairGate(Player pl, Base b) {
+        Raids.Raid rd = b.raider == null ? null : p.raids.byRaider.get(b.raider);
+        if (rd != null && rd.coreBroken) {
+            BonusBases.msg(pl, "Тебя сейчас грабят, чинить поздно.");
+            return;
+        }
+        double max = p.raids.gateMax(b), cur = p.raids.gateHp(b);
+        if (!b.gateDown && cur >= max - 0.5) {
+            BonusBases.msg(pl, "Ворота целы.");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long cd = p.getConfig().getLong("gate.repair-cooldown-seconds", 60) * 1000L;
+        if (now < b.gateRepairAt + cd) {
+            BonusBases.msg(pl, "Подожди ещё &f" + ((b.gateRepairAt + cd - now + 999) / 1000) + " &fсек.");
+            return;
+        }
+        int cost = (int) p.getConfig().getDouble("gate.repair-cost", 5000);
+        if (!p.payPoints(pl, cost)) return;
+        boolean wasDown = b.gateDown;
+        b.gateHp = Math.min(max, cur + p.getConfig().getDouble("gate.repair-hp", 1000));
+        if (b.gateHp >= max) b.gateHp = -1;
+        b.gateDown = false;
+        b.gateRepairAt = now;
+        p.dirty = true;
+        if (wasDown) {
+            p.island.buildGate(b);
+            if (rd != null) {
+                Player rp = Bukkit.getPlayer(rd.raider);
+                if (rp != null && rp.getWorld().equals(p.world) && rp.getLocation().getZ() >= p.island.cz(b) + Island.GATE_DZ) {
+                    rp.teleport(p.island.raidSpawn(b));
+                    BonusBases.msg(rp, "&cЗащитник починил ворота, тебя выкинуло наружу!");
+                }
+            }
+        }
+        BonusBases.msg(pl, "Ворота починены: &f" + (long) p.raids.gateHp(b) + "&f/" + (long) max);
+    }
+
+    private void restoreCore(Player pl, Base b) {
+        if (!b.coreDown) {
+            BonusBases.msg(pl, "Ядро цело.");
+            return;
+        }
+        if (b.raider != null) {
+            BonusBases.msg(pl, "Во время рейда нельзя.");
+            return;
+        }
+        double c = p.cost("core.restore-cost", b.core);
+        if (c < 0) c = 0;
+        if (!p.payPoints(pl, (int) c)) return;
+        b.coreDown = false;
+        b.coreHp = -1;
+        b.vaultAt = System.currentTimeMillis();
+        p.island.placeCore(b);
+        p.dirty = true;
+        BonusBases.msg(pl, "Ядро восстановлено! Доход снова копится.");
     }
 
     private void upgradeMine(Player pl, Base b, int m) {

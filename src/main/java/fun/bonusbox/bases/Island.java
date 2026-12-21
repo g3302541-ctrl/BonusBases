@@ -14,8 +14,17 @@ import org.bukkit.util.Transformation;
 import org.joml.AxisAngle4f;
 import org.joml.Vector3f;
 
+import org.bukkit.scheduler.BukkitRunnable;
+
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /** Построение и разметка острова. */
 public final class Island {
@@ -73,28 +82,40 @@ public final class Island {
         spawnMaster(b);
     }
 
-    /** Летающий остров в виде перевёрнутого конуса. fresh=false — только дозаполнить воздух. */
+    private int depthOf(int r0) {
+        return (int) (r0 * 0.7);
+    }
+
+    /** Летающий остров в виде перевёрнутого конуса. fresh=false — только дозаполнить воздух/барьеры. */
     public void buildPlatform(Base b, boolean fresh) {
+        int depth = depthOf(radius(b));
+        for (int dy = 0; dy <= depth; dy++) platformLevel(b, dy, fresh);
+    }
+
+    /** Один слой конуса (dy = глубина от поверхности). */
+    public void platformLevel(Base b, int dy, boolean fresh) {
         int cx = cx(b), cz = cz(b), y = y(), r0 = radius(b);
         World w = p.world;
-        int depth = (int) (r0 * 0.7);
-        for (int dy = 0; dy <= depth; dy++) {
-            double r = r0 * (1.0 - (double) dy / (depth + 1));
-            int ri = (int) Math.ceil(r);
-            Material m = dy == 0 ? Material.GRASS_BLOCK : (dy <= 2 ? Material.DIRT : Material.STONE);
-            for (int dx = -ri; dx <= ri; dx++) {
-                for (int dz = -ri; dz <= ri; dz++) {
-                    if (dx * dx + dz * dz > r * r) continue;
-                    Block blk = w.getBlockAt(cx + dx, y - dy, cz + dz);
-                    if (fresh || blk.getType() == Material.AIR || blk.getType() == Material.BARRIER) blk.setType(m, false);
-                }
+        int depth = depthOf(r0);
+        double r = r0 * (1.0 - (double) dy / (depth + 1));
+        int ri = (int) Math.ceil(r);
+        Material m = dy == 0 ? Material.GRASS_BLOCK : (dy <= 2 ? Material.DIRT : Material.STONE);
+        for (int dx = -ri; dx <= ri; dx++) {
+            for (int dz = -ri; dz <= ri; dz++) {
+                if (dx * dx + dz * dz > r * r) continue;
+                Block blk = w.getBlockAt(cx + dx, y - dy, cz + dz);
+                Material t = blk.getType();
+                if (fresh || t == Material.AIR || t == Material.BARRIER) blk.setType(m, false);
             }
         }
     }
 
     // ---------- ворота ----------
     public int chord(Base b) {
-        int r = radius(b);
+        return chordOf(radius(b));
+    }
+
+    public int chordOf(int r) {
         int v = r * r - GATE_DZ * GATE_DZ;
         return v <= 0 ? 0 : (int) Math.floor(Math.sqrt(v));
     }
@@ -112,7 +133,7 @@ public final class Island {
         Material g = gateMat(b.gate);
         for (int dx = -ch; dx <= ch; dx++) {
             for (int dy = 1; dy <= 3; dy++) {
-                p.world.getBlockAt(cx + dx, y + dy, z).setType(Math.abs(dx) <= 1 ? g : wall, false);
+                p.world.getBlockAt(cx + dx, y + dy, z).setType(Math.abs(dx) <= 1 ? (b.gateDown ? Material.AIR : g) : wall, false);
             }
         }
     }
@@ -193,54 +214,135 @@ public final class Island {
     }
 
     // ---------- барьеры вокруг базы ----------
-    /** Убирает барьеры вокруг острова (кроме блока ядра). */
-    public void clearBarrier(Base b) {
-        int cx = cx(b), cz = cz(b), y = y(), r = radius(b) + 4;
+    /** Входит ли клетка в тонкую оболочку барьера вокруг острова радиуса r0 (стенка толщиной 2, повторяет конус). */
+    private boolean inShell(int r0, int dy, double d2) {
+        int depth = depthOf(r0);
+        if (dy == 11) return d2 < (r0 + 2.0) * (r0 + 2.0);
+        if (dy > 11 || dy < -depth - 2) return false;
+        double isl;
+        if (dy > 0) isl = r0;
+        else if (-dy <= depth) isl = r0 * (1.0 - (double) (-dy) / (depth + 1));
+        else return d2 < 16; // донышко под остриём конуса
+        return d2 > isl * isl && d2 < (isl + 2.0) * (isl + 2.0);
+    }
+
+    /** place=true — поставить оболочку на слое dy (только в воздух); false — убрать барьеры старой оболочки, кроме клеток новой (keepR0). */
+    private void shellLevel(Base b, int r0, int dy, boolean place, int keepR0) {
+        int cx = cx(b), cz = cz(b), y = y();
+        int r = r0 + 3;
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
-                for (int dy = -46; dy <= 11; dy++) {
-                    Block blk = p.world.getBlockAt(cx + dx, y + dy, cz + dz);
-                    if (blk.getType() != Material.BARRIER) continue;
-                    if (dx == 0 && dz == 0 && dy == 1) continue;
+                double d2 = dx * dx + dz * dz;
+                if (!inShell(r0, dy, d2)) continue;
+                if (!place && keepR0 >= 0 && inShell(keepR0, dy, d2)) continue;
+                Block blk = p.world.getBlockAt(cx + dx, y + dy, cz + dz);
+                if (place) {
+                    if (blk.getType() == Material.AIR) blk.setType(Material.BARRIER, false);
+                } else if (blk.getType() == Material.BARRIER && !(dx == 0 && dz == 0 && dy == 1)) {
                     blk.setType(Material.AIR, false);
                 }
             }
         }
     }
 
-    /** Невидимый купол: кольцо высотой 10, крыша и линия над стеной с воротами. */
-    public void buildBarrier(Base b) {
-        clearBarrier(b);
-        int cx = cx(b), cz = cz(b), y = y(), r0 = radius(b);
-        World w = p.world;
-        int r = r0 + 3;
-        double in = r0 + 0.5, out = r0 + 2.5;
-        int depth = (int) (r0 * 0.7);
-        for (int dy = -45; dy <= 10; dy++) {
-            // радиус острова на этом уровне: барьер плотно прилегает к нему, без щели
-            double isl;
-            if (dy > 0) isl = r0;
-            else if (-dy <= depth) isl = r0 * (1.0 - (double) (-dy) / (depth + 1));
-            else isl = -1;
-            for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    double d2 = dx * dx + dz * dz;
-                    if (d2 >= out * out) continue;
-                    boolean put = isl >= 0 ? d2 > isl * isl : d2 >= in * in;
-                    if (put) w.getBlockAt(cx + dx, y + dy, cz + dz).setType(Material.BARRIER, false);
-                }
-            }
-        }
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dz = -r; dz <= r; dz++) {
-                if (dx * dx + dz * dz < out * out) w.getBlockAt(cx + dx, y + 11, cz + dz).setType(Material.BARRIER, false);
-            }
-        }
-        // линия вдоль стены: над стеной и за её краями
-        int z = cz + GATE_DZ, ch = chord(b);
+    /** Линия барьеров над стеной с воротами. */
+    private void wallLine(Base b, int r0) {
+        int cx = cx(b), z = cz(b) + GATE_DZ, y = y(), ch = chordOf(r0);
         for (int dx = -(ch + 3); dx <= ch + 3; dx++) {
             int from = Math.abs(dx) <= ch ? 4 : 1;
-            for (int dy = from; dy <= 10; dy++) w.getBlockAt(cx + dx, y + dy, z).setType(Material.BARRIER, false);
+            for (int dy = from; dy <= 10; dy++) {
+                Block blk = p.world.getBlockAt(cx + dx, y + dy, z);
+                if (blk.getType() == Material.AIR) blk.setType(Material.BARRIER, false);
+            }
+        }
+    }
+
+    /** Полная постройка оболочки сразу (при покупке базы). */
+    public void buildBarrier(Base b) {
+        int r0 = radius(b);
+        for (int dy = 11; dy >= -depthOf(r0) - 2; dy--) shellLevel(b, r0, dy, true, -1);
+        wallLine(b, r0);
+    }
+
+    private final Map<UUID, org.bukkit.scheduler.BukkitTask> tasks = new HashMap<>();
+    private final Map<UUID, Set<Integer>> pendingOld = new HashMap<>();
+
+    private void runSteps(Base b, List<Runnable> steps) {
+        org.bukkit.scheduler.BukkitTask old = tasks.remove(b.owner);
+        if (old != null) old.cancel();
+        final Deque<Runnable> q = new ArrayDeque<>(steps);
+        final UUID id = b.owner;
+        tasks.put(id, new BukkitRunnable() {
+            @Override
+            public void run() {
+                for (int i = 0; i < 3 && !q.isEmpty(); i++) q.poll().run();
+                if (q.isEmpty()) {
+                    cancel();
+                    tasks.remove(id);
+                }
+            }
+        }.runTaskTimer(p, 1L, 1L));
+    }
+
+    /** Растянутая по тикам перестройка после увеличения острова (без лагов). oldR — радиус до апгрейда. */
+    public void scheduleRebuild(Base b, int oldR) {
+        Set<Integer> olds = pendingOld.computeIfAbsent(b.owner, k -> new HashSet<>());
+        final int r0 = radius(b);
+        if (oldR != r0) olds.add(oldR);
+        List<Runnable> st = new ArrayList<>();
+        int depth = depthOf(r0);
+        for (int dy = 0; dy <= depth; dy++) {
+            final int d = dy;
+            st.add(() -> platformLevel(b, d, false));
+        }
+        st.add(() -> buildGate(b));
+        for (int dy = 11; dy >= -depth - 2; dy--) {
+            final int d = dy;
+            st.add(() -> shellLevel(b, r0, d, true, -1));
+        }
+        st.add(() -> wallLine(b, r0));
+        for (int old : new ArrayList<>(olds)) {
+            for (int dy = 11; dy >= -depthOf(old) - 2; dy--) {
+                final int d = dy, o = old;
+                st.add(() -> shellLevel(b, o, d, false, r0));
+            }
+        }
+        st.add(() -> pendingOld.remove(b.owner));
+        runSteps(b, st);
+    }
+
+    /** Админская пересборка: убирает старые барьеры любой формы и ставит тонкую оболочку (растянуто по тикам). */
+    public void rebuildBarriers(Base b) {
+        final int r0 = radius(b);
+        final int cx = cx(b), cz = cz(b), y = y(), rr = r0 + 6;
+        List<Runnable> st = new ArrayList<>();
+        for (int dx = -rr; dx <= rr; dx++) {
+            final int fdx = dx;
+            st.add(() -> {
+                for (int dz = -rr; dz <= rr; dz++) {
+                    for (int dy = -60; dy <= 12; dy++) {
+                        Block blk = p.world.getBlockAt(cx + fdx, y + dy, cz + dz);
+                        if (blk.getType() != Material.BARRIER) continue;
+                        if (fdx == 0 && dz == 0 && dy == 1) continue;
+                        blk.setType(Material.AIR, false);
+                    }
+                }
+            });
+        }
+        st.add(() -> buildPlatform(b, false));
+        for (int dy = 11; dy >= -depthOf(r0) - 2; dy--) {
+            final int d = dy;
+            st.add(() -> shellLevel(b, r0, d, true, -1));
+        }
+        st.add(() -> wallLine(b, r0));
+        runSteps(b, st);
+    }
+
+    /** Убрать только визуал ядра (ItemDisplay) — ядро разрушено. */
+    public void hideCoreDisplay(Base b) {
+        Location center = new Location(p.world, cx(b) + 0.5, y() + 1.5, cz(b) + 0.5);
+        for (Entity e : p.world.getNearbyEntities(center, 1.5, 1.5, 1.5)) {
+            if (e instanceof ItemDisplay && e.getPersistentDataContainer().has(p.KEY_CORE, PersistentDataType.STRING)) e.remove();
         }
     }
 

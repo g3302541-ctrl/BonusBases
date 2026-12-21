@@ -5,7 +5,6 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
-import org.bukkit.block.Block;
 import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
@@ -19,19 +18,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Рейды: ворота -> ядро. Динамит, попытки, лут из шахт. */
+/** Рейды: ворота -> ядро -> разграбление базы. Динамит, попытки (смерти), возврат командой /base back. */
 public final class Raids {
 
     public static final class Raid {
         public final UUID raider;
         public final Base target;
-        public double gateHp, gateMax, coreHp, coreMax, regen;
-        public boolean gateOpen;
         public int deaths;
         public long endAt;
         public long lastHit;
         public BossBar bar;
         public Location origin;
+        /** ядро разрушено — рейдер может грабить базу */
+        public boolean coreBroken;
+        /** поинты из ядра уже забраны */
+        public boolean looted;
+        /** рейдер погиб и ждёт /base back */
+        public boolean waiting;
+        public int oreTaken;
+        public double lootPoints;
 
         Raid(UUID raider, Base target) {
             this.raider = raider;
@@ -45,6 +50,25 @@ public final class Raids {
 
     public Raids(BonusBases p) {
         this.p = p;
+    }
+
+    // ---------- состояние обороны ----------
+    public double gateMax(Base t) {
+        return p.listVal("gate.hp", t.gate);
+    }
+
+    public double coreMax(Base t) {
+        return p.listVal("protection.core-hp", t.prot);
+    }
+
+    public double gateHp(Base t) {
+        if (t.gateDown) return 0;
+        return t.gateHp < 0 ? gateMax(t) : Math.min(t.gateHp, gateMax(t));
+    }
+
+    public double coreHp(Base t) {
+        if (t.coreDown) return 0;
+        return t.coreHp < 0 ? coreMax(t) : Math.min(t.coreHp, coreMax(t));
     }
 
     // ---------- подбор целей ----------
@@ -65,7 +89,7 @@ public final class Raids {
         boolean needOnline = p.getConfig().getBoolean("raid.require-owner-online", false);
         for (Base t : p.bases.values()) {
             if (t == me || t.isMember(pl.getUniqueId())) continue;
-            if (t.shield > now || t.raider != null) continue;
+            if (t.shield > now || t.raider != null || t.coreDown) continue;
             if (Math.abs(t.core - me.core) > range) continue;
             if (needOnline && Bukkit.getPlayer(t.owner) == null) continue;
             p.accrue(t);
@@ -96,16 +120,11 @@ public final class Raids {
             return false;
         }
         long now = System.currentTimeMillis();
-        if (t.shield > now || t.raider != null) {
+        if (t.shield > now || t.raider != null || t.coreDown) {
             BonusBases.msg(pl, "Эта база сейчас недоступна. Выбери другую.");
             return false;
         }
         Raid r = new Raid(pl.getUniqueId(), t);
-        r.gateMax = p.listVal("gate.hp", t.gate);
-        r.gateHp = r.gateMax;
-        r.coreMax = p.listVal("protection.core-hp", t.prot);
-        r.coreHp = r.coreMax;
-        r.regen = p.listVal("protection.regen-per-minute", t.prot);
         r.endAt = now + p.getConfig().getLong("raid.duration-minutes", 10) * 60000L;
         r.origin = pl.getLocation().clone();
         r.bar = Bukkit.createBossBar("§cВорота", BarColor.RED, BarStyle.SOLID);
@@ -118,7 +137,7 @@ public final class Raids {
             Player mp = Bukkit.getPlayer(u);
             if (mp != null) {
                 r.bar.addPlayer(mp);
-                BonusBases.msg(mp, "&c⚠ Йоу! Тебя рейдит игрок &f" + pl.getName() + "&c! Беги защищать ядро!");
+                BonusBases.msg(mp, "&c⚠ Йоу! Тебя рейдит игрок &f" + pl.getName() + "&c! Беги защищать ядро! Ворота можно чинить у мастера.");
                 mp.playSound(mp.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.6f, 1.2f);
                 mp.sendTitle("§c⚠ РЕЙД!", "§f" + pl.getName() + " рейдит твою базу", 5, 50, 10);
             }
@@ -136,6 +155,13 @@ public final class Raids {
         l.add(t.owner);
         l.addAll(t.party);
         return l;
+    }
+
+    private void tellDefenders(Base t, String text) {
+        for (UUID u : membersOf(t)) {
+            Player mp = Bukkit.getPlayer(u);
+            if (mp != null) BonusBases.msg(mp, text);
+        }
     }
 
     // ---------- урон ----------
@@ -160,33 +186,57 @@ public final class Raids {
     }
 
     private void damageGate(Raid r, Player pl, double dmg) {
-        r.gateHp -= dmg;
-        if (r.gateHp <= 0) {
-            r.gateOpen = true;
-            p.island.openGate(r.target);
+        Base t = r.target;
+        t.gateHp = gateHp(t) - dmg;
+        p.dirty = true;
+        if (t.gateHp <= 0) {
+            t.gateHp = 0;
+            t.gateDown = true;
+            p.island.openGate(t);
             pl.playSound(pl.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1f);
             BonusBases.msg(pl, "&aВорота пробиты! Теперь ядро!");
+            tellDefenders(t, "&cВорота пробиты! Почини их у мастера или защищай ядро!");
         }
         updateBar(r);
     }
 
     private void damageCore(Raid r, Player pl, double dmg) {
-        r.coreHp -= dmg;
-        if (r.coreHp <= 0) {
-            end(r, true);
-            return;
+        Base t = r.target;
+        t.coreHp = coreHp(t) - dmg;
+        p.dirty = true;
+        if (t.coreHp <= 0) {
+            t.coreHp = 0;
+            t.coreDown = true;
+            coreBroken(r, pl);
         }
         updateBar(r);
     }
 
+    private void coreBroken(Raid r, Player pl) {
+        Base t = r.target;
+        r.coreBroken = true;
+        p.island.hideCoreDisplay(t);
+        long now = System.currentTimeMillis();
+        r.endAt = Math.max(r.endAt, now + p.getConfig().getLong("raid.loot-minutes", 5) * 60000L);
+        pl.playSound(pl.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 1f, 0.8f);
+        pl.playSound(pl.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
+        BonusBases.msg(pl, "&aЯдро разрушено! Правый клик по ядру — забрать поинты, лутай сундуки и добывай руду в шахтах. Время: "
+                + p.getConfig().getLong("raid.loot-minutes", 5) + " мин. Выйти: /base raid cancel");
+        tellDefenders(t, "&4Ядро разрушено! Тебя грабят. После рейда восстанови ядро и ворота у мастера.");
+    }
+
     public void hitGate(Raid r, Player pl) {
-        if (r.gateOpen || !cooldownOk(r)) return;
+        if (r.target.gateDown || !cooldownOk(r)) return;
         pl.playSound(pl.getLocation(), Sound.BLOCK_ANVIL_HIT, 0.4f, 1.3f);
         damageGate(r, pl, damageOf(pl));
     }
 
     public void hitCore(Raid r, Player pl) {
-        if (!r.gateOpen) {
+        if (r.coreBroken) {
+            takeVault(r, pl);
+            return;
+        }
+        if (!r.target.gateDown) {
             BonusBases.msg(pl, "Сначала сломай ворота.");
             return;
         }
@@ -195,13 +245,42 @@ public final class Raids {
         damageCore(r, pl, damageOf(pl));
     }
 
+    /** Правый клик по разрушенному ядру: забрать долю накопленных поинтов. */
+    public void takeVault(Raid r, Player pl) {
+        if (!r.coreBroken) return;
+        if (r.looted) {
+            BonusBases.msg(pl, "Поинты из ядра ты уже забрал.");
+            return;
+        }
+        double loot = expectedLoot(r.target);
+        r.looted = true;
+        if (loot < 1) {
+            BonusBases.msg(pl, "В ядре пусто.");
+            return;
+        }
+        if (Eco.give(pl.getUniqueId(), (int) loot)) {
+            r.target.vault -= loot;
+            r.lootPoints = loot;
+            p.dirty = true;
+            BonusBases.msg(pl, "&aТы забрал из ядра &6" + BonusBases.num(loot) + " &aпоинтов!");
+            pl.playSound(pl.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1f);
+        } else {
+            r.looted = false;
+            BonusBases.msg(pl, "&cНе удалось выдать поинты (PlayerPoints).");
+        }
+    }
+
     /** Динамит по воротам (onGate=true) или по ядру. */
     public void useDynamite(Raid r, Player pl, int type, boolean onGate) {
-        if (onGate && r.gateOpen) {
+        if (onGate && r.target.gateDown) {
             BonusBases.msg(pl, "Ворота уже сломаны. Взрывай ядро!");
             return;
         }
-        if (!onGate && !r.gateOpen) {
+        if (!onGate && r.coreBroken) {
+            takeVault(r, pl);
+            return;
+        }
+        if (!onGate && !r.target.gateDown) {
             BonusBases.msg(pl, "Сначала взорви ворота.");
             return;
         }
@@ -225,18 +304,35 @@ public final class Raids {
 
     // ---------- плашка / тик ----------
     private void updateBar(Raid r) {
-        if (!r.gateOpen) {
-            r.bar.setTitle("§cВорота: " + (long) Math.max(0, r.gateHp) + " / " + (long) r.gateMax);
+        Base t = r.target;
+        if (r.coreBroken) {
+            long left = Math.max(0, (r.endAt - System.currentTimeMillis()) / 1000);
+            r.bar.setTitle("§aЯдро разрушено — грабь! Осталось: " + String.format("%d:%02d", left / 60, left % 60));
+            r.bar.setColor(BarColor.GREEN);
+            double total = p.getConfig().getLong("raid.loot-minutes", 5) * 60.0;
+            r.bar.setProgress(Math.max(0, Math.min(1, left / Math.max(1.0, total))));
+        } else if (!t.gateDown) {
+            r.bar.setTitle("§cВорота: " + (long) gateHp(t) + " / " + (long) gateMax(t));
             r.bar.setColor(BarColor.RED);
-            r.bar.setProgress(Math.max(0, Math.min(1, r.gateHp / r.gateMax)));
+            r.bar.setProgress(Math.max(0, Math.min(1, gateHp(t) / Math.max(1.0, gateMax(t)))));
         } else {
-            r.bar.setTitle("§dЯдро: " + (long) Math.max(0, r.coreHp) + " / " + (long) r.coreMax);
+            r.bar.setTitle("§dЯдро: " + (long) coreHp(t) + " / " + (long) coreMax(t));
             r.bar.setColor(BarColor.PURPLE);
-            r.bar.setProgress(Math.max(0, Math.min(1, r.coreHp / r.coreMax)));
+            r.bar.setProgress(Math.max(0, Math.min(1, coreHp(t) / Math.max(1.0, coreMax(t)))));
         }
     }
 
     public void tick() {
+        // автоматическое восстановление прочности ядра (ворота чинятся за поинты у мастера)
+        for (Base b : p.bases.values()) {
+            if (b.coreDown) continue;
+            double max = coreMax(b);
+            if (b.coreHp >= 0 && b.coreHp < max) {
+                b.coreHp = Math.min(max, b.coreHp + p.listVal("protection.regen-per-minute", b.prot) / 3.0);
+                if (b.coreHp >= max) b.coreHp = -1;
+                p.dirty = true;
+            }
+        }
         if (byRaider.isEmpty()) return;
         long now = System.currentTimeMillis();
         for (Raid r : new ArrayList<>(byRaider.values())) {
@@ -244,9 +340,6 @@ public final class Raids {
             if (pl == null || !pl.isOnline() || now > r.endAt) {
                 end(r, false);
                 continue;
-            }
-            if (r.gateOpen && r.coreHp < r.coreMax) {
-                r.coreHp = Math.min(r.coreMax, r.coreHp + r.regen / 3.0);
             }
             updateBar(r);
         }
@@ -257,73 +350,40 @@ public final class Raids {
     }
 
     // ---------- конец ----------
-    public void end(Raid r, boolean success) {
+    public void end(Raid r, boolean ignored) {
         if (byRaider.remove(r.raider) == null) return;
-        r.target.raider = null;
+        Base t = r.target;
+        t.raider = null;
         r.bar.removeAll();
-        p.island.buildGate(r.target);
+        p.island.buildGate(t);
         Player pl = Bukkit.getPlayer(r.raider);
         Base me = p.bases.get(r.raider);
         String raiderName = pl != null ? pl.getName() : (me != null ? me.ownerName : "?");
         cooldown.put(r.raider, System.currentTimeMillis()
                 + p.getConfig().getLong("raid.cooldown-minutes", 20) * 60000L);
 
-        if (success) {
-            p.accrue(r.target);
-            double loot = expectedLoot(r.target);
-            r.target.vault -= loot;
-            if (pl != null && loot > 0) Eco.give(pl.getUniqueId(), (int) loot);
-
-            // лут из шахт
-            StringBuilder mineLoot = new StringBuilder();
-            double mp = p.getConfig().getDouble("raid.loot-mine-percent", 0.3);
-            for (int m = 0; m < 3; m++) {
-                if (r.target.core < p.island.unlockLevel(m) || r.target.empty[m]) continue;
-                int left = p.island.mineRemaining(r.target, m);
-                int take = (int) Math.floor(left * mp);
-                if (take <= 0) continue;
-                Material ore = p.island.oreMat(r.target.mine[m]);
-                List<int[]> pos = p.island.positions(m, p.island.mineCount(r.target.mine[m]));
-                int removed = 0;
-                for (int i = pos.size() - 1; i >= 0 && removed < take; i--) {
-                    int[] d = pos.get(i);
-                    Block blk = p.world.getBlockAt(p.island.cx(r.target) + d[0], p.island.y() + 1 + d[1], p.island.cz(r.target) + d[2]);
-                    if (blk.getType() == ore) {
-                        blk.setType(Material.AIR, false);
-                        removed++;
-                    }
-                }
-                if (removed > 0 && pl != null) {
-                    p.give(pl, new ItemStack(ore, removed));
-                    mineLoot.append(removed).append("x ").append(ore.name()).append(" ");
-                }
-                if (p.island.mineRemaining(r.target, m) == 0) {
-                    r.target.empty[m] = true;
-                    r.target.emptyAt[m] = System.currentTimeMillis();
-                }
-            }
-
-            long hours = p.getConfig().getLong("raid.shield-hours", 6);
-            r.target.shield = System.currentTimeMillis() + hours * 3600000L;
-            String log = "&cТвою базу разграбил(а) &f" + raiderName + "&c: потеряно &f"
-                    + BonusBases.num(loot) + " &cпоинтов"
-                    + (mineLoot.length() > 0 ? " и руда из шахт" : "") + ". Щит на " + hours + " ч.";
+        if (r.coreBroken) {
+            long hours = p.getConfig().getLong("raid.shield-hours", 1);
+            t.shield = System.currentTimeMillis() + hours * 3600000L;
+            String log = "&cТвою базу разграбил(а) &f" + raiderName + "&c: забрано &f" + BonusBases.num(r.lootPoints)
+                    + " &cпоинтов" + (r.oreTaken > 0 ? " и &f" + r.oreTaken + " &cблоков руды" : "")
+                    + ". Восстанови &eядро&c и &eворота&c у мастера базы. Щит: &f" + hours + " ч.";
             boolean told = false;
-            for (UUID u : membersOf(r.target)) {
+            for (UUID u : membersOf(t)) {
                 Player m2 = Bukkit.getPlayer(u);
                 if (m2 != null) {
                     BonusBases.msg(m2, log);
-                    if (u.equals(r.target.owner)) told = true;
+                    if (u.equals(t.owner)) told = true;
                 }
             }
-            r.target.raidLog = told ? "" : log;
+            t.raidLog = told ? "" : log;
             if (pl != null) {
-                BonusBases.msg(pl, "&aРейд успешен! Поинты: &6" + BonusBases.num(loot)
-                        + (mineLoot.length() > 0 ? "&a, руда: &f" + mineLoot : ""));
-                pl.playSound(pl.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1f);
+                BonusBases.msg(pl, "&aРейд завершён. Поинты: &6" + BonusBases.num(r.lootPoints)
+                        + (r.oreTaken > 0 ? "&a, руды: &f" + r.oreTaken : ""));
             }
-        } else if (pl != null) {
-            BonusBases.msg(pl, "&cРейд провален.");
+        } else {
+            if (pl != null) BonusBases.msg(pl, "&cРейд завершён: ядро не разрушено.");
+            if (t.gateDown) tellDefenders(t, "&eРейд окончен, ворота разрушены. Почини их у мастера базы.");
         }
 
         if (pl != null && !pl.isDead()) {

@@ -22,6 +22,10 @@ public class Base {
     public long vaultAt, shield, boost;
     public List<UUID> party = new ArrayList<>();
     public String raidLog = "";
+    /** Состояние обороны (сохраняется). hp < 0 = полное. */
+    public double gateHp = -1, coreHp = -1;
+    public boolean gateDown, coreDown;
+    public long gateRepairAt;
 
     // runtime only
     public UUID raider;

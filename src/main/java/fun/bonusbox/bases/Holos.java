@@ -71,19 +71,18 @@ public final class Holos {
 
     private void update(Base b) {
         Island is = p.island;
-        Raids.Raid r = b.raider == null ? null : p.raids.byRaider.get(b.raider);
         int cx = is.cx(b), cz = is.cz(b), y = is.y();
 
         // ядро
-        double coreMax = p.listVal("protection.core-hp", b.prot);
-        double coreHp = r != null ? Math.max(0, r.coreHp) : coreMax;
-        set(b, "core", new Location(p.world, cx + 0.5, y + 2.8, cz + 0.5),
-                "&dЯдро &7ур. &f" + b.core + "\n&c❤ &f" + (long) coreHp + "&7/&f" + (long) coreMax);
+        double coreMax = p.raids.coreMax(b);
+        String ct = b.coreDown ? "&c☠ Ядро разрушено\n&7Нужен ремонт у мастера"
+                : "&dЯдро &7ур. &f" + b.core + "\n&c❤ &f" + (long) p.raids.coreHp(b) + "&7/&f" + (long) coreMax;
+        set(b, "core", new Location(p.world, cx + 0.5, y + 2.8, cz + 0.5), ct);
 
         // ворота, обе стороны
-        double gateMax = p.listVal("gate.hp", b.gate);
-        double gateHp = r != null ? Math.max(0, r.gateOpen ? 0 : r.gateHp) : gateMax;
-        String gt = "&6Ворота &7ур. &f" + b.gate + "\n&c🛡 &f" + (long) gateHp + "&7/&f" + (long) gateMax;
+        double gateMax = p.raids.gateMax(b);
+        String gt = b.gateDown ? "&6Ворота &7ур. &f" + b.gate + "\n&cразрушены"
+                : "&6Ворота &7ур. &f" + b.gate + "\n&c🛡 &f" + (long) p.raids.gateHp(b) + "&7/&f" + (long) gateMax;
         int gz = cz + Island.GATE_DZ;
         set(b, "gateN", new Location(p.world, cx + 0.5, y + 2.5, gz - 0.4), gt);
         set(b, "gateS", new Location(p.world, cx + 0.5, y + 2.5, gz + 1.4), gt);

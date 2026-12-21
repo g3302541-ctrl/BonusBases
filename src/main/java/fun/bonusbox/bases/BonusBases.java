@@ -191,6 +191,10 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
             b.shield = s.getLong("shield", 0L);
             b.boost = s.getLong("boost", 0L);
             b.raidLog = s.getString("raidLog", "");
+            b.gateHp = s.getDouble("gateHp", -1);
+            b.coreHp = s.getDouble("coreHp", -1);
+            b.gateDown = s.getBoolean("gateDown", false);
+            b.coreDown = s.getBoolean("coreDown", false);
             for (String u : s.getStringList("party")) {
                 try {
                     b.party.add(UUID.fromString(u));
@@ -229,6 +233,10 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
             y.set(p + ".shield", b.shield);
             y.set(p + ".boost", b.boost);
             y.set(p + ".raidLog", b.raidLog);
+            y.set(p + ".gateHp", b.gateHp);
+            y.set(p + ".coreHp", b.coreHp);
+            y.set(p + ".gateDown", b.gateDown);
+            y.set(p + ".coreDown", b.coreDown);
             List<String> party = new ArrayList<>();
             for (UUID u : b.party) party.add(u.toString());
             y.set(p + ".party", party);
@@ -300,6 +308,10 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
         if (b.vaultAt == 0L) {
             b.vaultAt = now;
             dirty = true;
+            return;
+        }
+        if (b.coreDown) { // ядро разрушено — ничего не копится
+            b.vaultAt = now;
             return;
         }
         double perDay = listVal("core.daily-coins", b.core);
@@ -675,6 +687,17 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                     }
                 }
             }
+            case "back" -> {
+                Raids.Raid r = raids.byRaider.get(pl.getUniqueId());
+                if (r == null) msg(pl, "Ты не в рейде.");
+                else if (!r.waiting) msg(pl, "Ты уже на рейде. Возвращаться нужно только после смерти.");
+                else {
+                    r.waiting = false;
+                    pl.teleport(island.raidSpawn(r.target));
+                    msg(pl, "Ты снова на рейде. Осталось попыток: &f"
+                            + (getConfig().getInt("raid.max-deaths", 3) - r.deaths));
+                }
+            }
             case "raid" -> {
                 if (a.length > 1 && a[1].equalsIgnoreCase("cancel")) {
                     Raids.Raid r = raids.byRaider.get(pl.getUniqueId());
@@ -685,7 +708,7 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                 }
             }
             default -> {
-                msg(pl, "Команды: &a/base&f, &a/base menu&f, &a/base invite <ник>&f, &a/base party add|remove|list&f, &a/base accept&f, &a/base visit <владелец>&f, &a/base kick <ник>&f, &a/base leave");
+                msg(pl, "Команды: &a/base&f, &a/base menu&f, &a/base invite <ник>&f, &a/base party add|remove|list&f, &a/base accept&f, &a/base visit <владелец>&f, &a/base kick <ник>&f, &a/base leave&f, &a/base back &7(вернуться на рейд после смерти)");
             }
         }
         return true;
@@ -762,6 +785,25 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
                         + ", в ядре " + num(b.vault) + ", слот " + b.slot);
                 return true;
             }
+            case "rebuild" -> {
+                if (a.length < 2) {
+                    msg(s, "/base rebuild <ник|all> — пересобрать барьеры (убрать старые лишние)");
+                    return true;
+                }
+                if (a[1].equalsIgnoreCase("all")) {
+                    for (Base bb : bases.values()) island.rebuildBarriers(bb);
+                    msg(s, "Пересборка барьеров запущена для всех баз (займёт несколько секунд).");
+                } else {
+                    Base bb = findBase(a[1]);
+                    if (bb == null) {
+                        msg(s, "Базы нет.");
+                        return true;
+                    }
+                    island.rebuildBarriers(bb);
+                    msg(s, "Пересборка барьеров запущена.");
+                }
+                return true;
+            }
             case "setseller" -> {
                 if (!(s instanceof Player pl)) return true;
                 Location l = pl.getLocation();
@@ -828,9 +870,9 @@ public final class BonusBases extends JavaPlugin implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender s, Command cmd, String label, String[] a) {
         if (a.length == 1) {
-            List<String> l = new ArrayList<>(List.of("menu", "invite", "party", "accept", "visit", "kick", "leave", "raid"));
+            List<String> l = new ArrayList<>(List.of("menu", "invite", "party", "accept", "visit", "kick", "leave", "raid", "back"));
             if (s.hasPermission("bonusbases.admin"))
-                l.addAll(List.of("give", "shield", "boost", "refills", "info", "setseller", "reload", "wipe"));
+                l.addAll(List.of("give", "shield", "boost", "refills", "info", "setseller", "reload", "wipe", "rebuild"));
             return l;
         }
         if (a.length == 2 && a[0].equalsIgnoreCase("party")) return List.of("add", "remove", "list");
